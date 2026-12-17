@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "command",
+    "preset",
+    "parameters",
+    "k_selection",
+    "seed",
+    "inputs",
+    "class",
+    "counts",
+    "stability",
+    "warnings",
+    "started",
+    "wall_seconds",
+    "peak_rss_bytes",
+    "peak_tmp_bytes"
+  ],
+  "$defs": {
+    "digest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  },
+  "properties": {
+    "version": { "type": "string" },
+    "command": { "type": "string", "enum": ["get-only-kmers", "get-mutations"] },
+    "preset": { "type": "string" },
+    "parameters": { "type": "object" },
+    "k_selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "value", "reason", "evaluated"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["fixed", "auto"] },
+        "value": { "type": "integer", "minimum": 3, "maximum": 64 },
+        "reason": { "type": ["string", "null"] },
+        "evaluated": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "seed": { "type": "integer", "minimum": 0 },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reference", "samples", "annotation"],
+      "properties": {
+        "reference": { "$ref": "#/$defs/digest" },
+        "samples": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path", "files"],
+          "properties": {
+            "kind": { "type": "string" },
+            "path": { "type": "string" },
+            "files": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/digest" }
+            }
+          }
+        },
+        "annotation": {
+          "oneOf": [
+            { "$ref": "#/$defs/digest" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "class": { "type": "string" },
+    "counts": {
+      "type": "object",
+      "required": ["n_samples", "threshold", "n_exclusive"],
+      "properties": {
+        "n_samples": { "type": "integer", "minimum": 0 },
+        "n_distinct_kmers": { "type": "integer", "minimum": 0 },
+        "threshold": { "type": "integer", "minimum": 0 },
+        "classical_threshold": { "type": "integer", "minimum": 0 },
+        "threshold_levels": { "type": "integer", "minimum": 1 },
+        "n_informative": { "type": "integer", "minimum": 0 },
+        "n_exclusive": { "type": "integer", "minimum": 0 },
+        "n_shared_informative": { "type": "integer", "minimum": 0 },
+        "skipped_windows": { "type": "integer", "minimum": 0 },
+        "dropped_records": { "type": "integer", "minimum": 0 },
+        "n_events": { "type": "integer", "minimum": 0 },
+        "n_signals": { "type": "integer", "minimum": 0 },
+        "n_unplaced": { "type": "integer", "minimum": 0 },
+        "n_uncovered_events": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "stability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pool", "scale"],
+      "properties": {
+        "pool": { "type": "integer", "minimum": 0 },
+        "scale": { "type": "number", "minimum": 1 }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "started": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "wall_seconds": { "type": ["number", "null"], "minimum": 0 },
+    "peak_rss_bytes": { "type": ["integer", "null"], "minimum": 0 },
+    "peak_tmp_bytes": { "type": "integer", "minimum": 0 },
+    "density": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "window",
+        "model",
+        "nb_fallback",
+        "nb_size",
+        "nb_rate",
+        "n_windows",
+        "n_masked",
+        "n_islands"
+      ],
+      "properties": {
+        "window": { "type": "integer", "minimum": 1 },
+        "model": { "type": "string", "enum": ["both", "poisson"] },
+        "nb_fallback": { "type": "boolean" },
+        "nb_size": { "type": ["number", "null"] },
+        "nb_rate": { "type": ["number", "null"] },
+        "n_windows": { "type": "integer", "minimum": 0 },
+        "n_masked": { "type": "integer", "minimum": 0 },
+        "n_islands": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "k": 15,
+  "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "snp": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "truth": 50,
+    "reported": 50
+  },
+  "indel": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "truth": 50,
+    "reported": 50
+  }
+}

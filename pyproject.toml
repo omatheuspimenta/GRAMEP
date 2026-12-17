@@ -32,16 +32,13 @@ dependencies = [
     "rich >=15.0.0",
     "typer >=0.27.3",
     "typing_extensions >=4.12.2",
-    "biopython >=1.88",
-    "pandas >=2.3.3,<3",
-    "gffpandas >=1.2.0",
-    "joblib >=1.6.0",
-    "joblib-progress >=1.0.6",
+    "numpy >=2.5",
+    "scipy >=1.18",
     "matplotlib >=3.11.2",
     "upsetplot >=0.9.0",
     "scikit-learn >=1.9.1",
-    "seaborn >=0.13.2",
-    "thefuzz >=0.22.1",
+    "skops >=0.16",
+    "jinja2 >=3.1.6",
 ]
 
 
@@ -51,9 +48,10 @@ dependencies = [
 "Documentation" = "https://gramep.readthedocs.io/en/latest/"
 
 [tool.maturin]
+manifest-path = "crates/gramep-py/Cargo.toml"
 python-source = "python"
 module-name = "gramep.utilrs"
-features = ["pyo3/extension-module"]
+features = ["pyo3/extension-module", "pyo3/abi3-py314"]
 
 
 [project.scripts]
@@ -67,7 +65,11 @@ dev = [
     "taskipy >=1.14.1",
     "isort >=9.0.2",
     "ruff >=0.17.3",
+    "jsonschema >=4.23",
+    "plotly >=6.0",
     ]
+
+interactive = ["plotly >=6.0"]
 
 doc = [
     "mkdocstrings >=1.0.8",
@@ -98,7 +100,8 @@ cache-keys = [
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
     { file = "Cargo.lock" },
-    { file = "src/**/*.rs" },
+    { file = "crates/*/Cargo.toml" },
+    { file = "crates/**/*.rs" },
 ]
 
 [tool.taskipy.tasks]

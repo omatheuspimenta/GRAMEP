@@ -185,8 +185,6 @@ debug/
 # MSVC Windows builds of rustc generate these, which store debugging information
 *.pdb
 
-
-
 # >>> claude-gemini-orchestration: local AI tooling, never commit >>>
 # Local AI orchestration (Claude supervises, Gemini implements). Installed by
 # install.sh from the claude-gemini skeleton. These files are personal tooling and

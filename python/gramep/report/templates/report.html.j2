@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ page.title }}</title>
+  <style>{{ css | safe }}</style>
+</head>
+<body>
+  <header>
+    <h1>{{ header.tool }}</h1>
+    <div class="meta">
+      <span><strong>{{ header.version_label }}:</strong> {{ header.version }}</span>
+      <span><strong>{{ header.date_label }}:</strong> {{ header.started }}</span>
+      <span><strong>{{ header.command_label }}:</strong> {{ header.command }}</span>
+      <span><strong>{{ header.class_label }}:</strong> {{ header.class_name }}</span>
+    </div>
+    <nav aria-label="{{ header.nav_label }}">
+      {% for item in nav %}
+      <a href="#{{ item.id }}">{{ item.label }}</a>
+      {% endfor %}
+    </nav>
+  </header>
+
+  {% if banner %}
+  <div class="banner" id="low-confidence">
+    <p>{{ banner.lead }}</p>
+    <ul>
+      {% for msg in banner.warnings %}
+      <li>{{ msg }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <main>
+    <section id="summary">
+      <h2>{{ summary.heading }}</h2>
+      <p>{{ summary.intro }}</p>
+      <table id="summary-table">
+        <thead>
+          <tr>
+            <th>{{ summary.metric_header }}</th>
+            <th>{{ summary.value_header }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in summary.rows %}
+          <tr>
+            <th>{{ row.label }}</th>
+            <td data-field="{{ row.field }}">{{ row.value }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section id="kmers">
+      <h2>{{ kmers.heading }}</h2>
+      <p>{{ kmers.k_text }}</p>
+      <p>{{ kmers.threshold_text }}</p>
+      {% if kmers.svg %}
+      <figure>
+        {{ kmers.svg | safe }}
+        <figcaption>{{ kmers.plot_caption }}</figcaption>
+      </figure>
+      {% else %}
+      <p>{{ kmers.plot_unavailable }}</p>
+      {% endif %}
+    </section>
+
+    <section id="mutations">
+      <h2>{{ mutations.heading }}</h2>
+      <p>{{ mutations.counts_text }}</p>
+      {% if mutations.html %}
+      <figure>
+        {{ mutations.html | safe }}
+        <figcaption>{{ mutations.lollipop_caption }}</figcaption>
+      </figure>
+      {% elif mutations.svg %}
+      <figure>
+        {{ mutations.svg | safe }}
+        <figcaption>{{ mutations.lollipop_caption }}</figcaption>
+      </figure>
+      {% elif mutations.plot_notice %}
+      <p>{{ mutations.plot_notice }}</p>
+      {% endif %}
+      {% if mutations.rows is none %}
+      <p>{{ mutations.table_unavailable }}</p>
+      {% elif mutations.rows %}
+      <p>{{ mutations.showing_text }}</p>
+      <table>
+        <thead>
+          <tr>
+            <th>{{ mutations.columns.pos }}</th>
+            <th>{{ mutations.columns.ref }}</th>
+            <th>{{ mutations.columns.alt }}</th>
+            <th>{{ mutations.columns.type }}</th>
+            <th>{{ mutations.columns.fraction }}</th>
+            <th>{{ mutations.columns.gene }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in mutations.rows %}
+          <tr>
+            <td>{{ row.pos }}</td>
+            <td class="mono">{{ row.ref }}</td>
+            <td class="mono">{{ row.alt }}</td>
+            <td>{{ row.type }}</td>
+            <td>{{ row.fraction }}</td>
+            <td>{{ row.gene }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>{{ mutations.none_text }}</p>
+      {% endif %}
+    </section>
+
+    <section id="distribution">
+      <h2>{{ distribution.heading }}</h2>
+      {% for fig in distribution.figures %}
+      {% if fig.html %}
+      <figure>
+        {{ fig.html | safe }}
+        <figcaption>{{ fig.caption }}</figcaption>
+      </figure>
+      {% elif fig.svg %}
+      <figure>
+        {{ fig.svg | safe }}
+        <figcaption>{{ fig.caption }}</figcaption>
+      </figure>
+      {% else %}
+      <p>{{ fig.unavailable }}</p>
+      {% endif %}
+      {% endfor %}
+    </section>
+
+    <section id="hotspots">
+      <h2>{{ hotspots.heading }}</h2>
+      {% if hotspots.summary_text %}
+      <p>{{ hotspots.summary_text }}</p>
+      {% endif %}
+      {% if hotspots.nb_fallback_text %}
+      <p>{{ hotspots.nb_fallback_text }}</p>
+      {% endif %}
+      {% if hotspots.rows is none %}
+      <p>{{ hotspots.unavailable }}</p>
+      {% elif hotspots.rows %}
+      <table>
+        <thead>
+          <tr>
+            <th>{{ hotspots.columns.contig }}</th>
+            <th>{{ hotspots.columns.start0 }}</th>
+            <th>{{ hotspots.columns.end0 }}</th>
+            <th>{{ hotspots.columns.n_sites }}</th>
+            <th>{{ hotspots.columns.fold }}</th>
+            <th>{{ hotspots.columns.q_poisson }}</th>
+            <th>{{ hotspots.columns.q_nb }}</th>
+            <th>{{ hotspots.columns.confidence }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in hotspots.rows %}
+          <tr>
+            <td>{{ row.contig }}</td>
+            <td>{{ row.start0 }}</td>
+            <td>{{ row.end0 }}</td>
+            <td>{{ row.n_sites }}</td>
+            <td>{{ row.fold }}</td>
+            <td>{{ row.q_poisson }}</td>
+            <td>{{ row.q_nb }}</td>
+            <td>{{ row.confidence }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>{{ hotspots.none_text }}</p>
+      {% endif %}
+    </section>
+
+    <section id="sufficiency">
+      <h2>{{ sufficiency.heading }}</h2>
+      {% if sufficiency.pool_text %}
+      <p>{{ sufficiency.pool_text }}</p>
+      {% endif %}
+      {% if sufficiency.rows %}
+      <table>
+        <thead>
+          <tr>
+            <th>{{ sufficiency.columns.n_samples }}</th>
+            <th>{{ sufficiency.columns.mean_jaccard }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in sufficiency.rows %}
+          <tr>
+            <td>{{ row.n_samples }}</td>
+            <td>{{ row.mean_jaccard }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>{{ sufficiency.unavailable }}</p>
+      {% endif %}
+    </section>
+
+    {% if classification %}
+    <section id="classification">
+      <h2>{{ classification.heading }}</h2>
+      {% if classification.rows is not none %}
+      <table>
+        <thead>
+          <tr>
+            <th>{{ classification.key_header }}</th>
+            <th>{{ classification.value_header }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for key, val in classification.rows %}
+          <tr>
+            <th>{{ key }}</th>
+            <td class="mono">{{ val }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <pre>{{ classification.raw }}</pre>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section id="methods">
+      <h2>{{ methods.heading }}</h2>
+      <p>{{ methods.paragraph }}</p>
+    </section>
+
+    <section id="parameters">
+      <h2>{{ parameters.heading }}</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>{{ parameters.param_header }}</th>
+            <th>{{ parameters.value_header }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for key, val in parameters.rows %}
+          <tr>
+            <th>{{ key }}</th>
+            <td class="mono">{{ val }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <table>
+        <thead>
+          <tr>
+            <th>{{ parameters.input_header }}</th>
+            <th>{{ parameters.path_header }}</th>
+            <th>{{ parameters.sha_header }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in parameters.inputs %}
+          <tr>
+            <th>{{ item.label }}</th>
+            <td class="mono">{{ item.path }}</td>
+            <td class="mono">{{ item.sha256 }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>

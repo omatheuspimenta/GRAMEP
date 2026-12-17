@@ -2,11 +2,80 @@ name: ci
 on: [push, pull_request]
 
 jobs:
-  test:
+  rust-test:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout git repo
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.14.10'
+
+      - name: 'G1: cargo test'
+        run: cargo test --workspace
+
+  rust-lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.14.10'
+
+      - name: 'G2: clippy'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 'G2: rustfmt'
+        run: cargo fmt --all -- --check
+
+  python-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.14.10'
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: 'G3: build and pytest'
+        env:
+          PYTEST_ADDOPTS: --cov=gramep --cov-report=xml
+        run: uv run maturin develop --release && uv run pytest python/tests -x -q
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4.0.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  python-lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
         uses: actions/checkout@v7
 
       - name: Install uv
@@ -17,10 +86,5 @@ jobs:
       - name: Install dependencies
         run: uv sync --extra dev
 
-      - name: Run tests
-        run: uv run task test --cov-report=xml
-
-      - name: codecov action
-        uses: codecov/codecov-action@v4.0.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+      - name: 'G4: ruff and isort'
+        run: uv run ruff format --check python/ && uv run isort --check python/

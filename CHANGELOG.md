@@ -1,0 +1,72 @@
+# Changelog
+
+## 2.0.0 (unreleased)
+
+- Rust code split into the `gramep-core` and `gramep-py` crates; a Rust panic now raises a Python exception instead of aborting the process (T1.1).
+- Output files are overwritten, never appended; re-running into an existing output requires `--force` (T2.2).
+- Sample and class names keep inner dots (`B.1.1.7.fasta` gives `B.1.1.7`); `.fa`, `.fna` and `.fas` files are discovered (T2.3).
+- New spellings `--dictionary` and `--selection`; `--dictonary` and `--intersection-seletion` still work with a deprecation warning. Invalid dictionaries and unknown config objectives exit with code 2; help texts have no emoji codes (T2.10).
+- Configuration files: the example file uses `DNA` (T2.10).
+- Added a 2-bit nucleotide alphabet in `gramep-core` (T3.1).
+- Added `KmerBits` for `u64` and `u128` along with `validate_k` (T3.2).
+- Added `KmerIter` to yield every unambiguous k-mer window in O(1) time per base (T3.3).
+- Added `fasta::for_each_record` to stream plain and gzip-compressed FASTA inputs (T3.4).
+- Added maximum-entropy threshold calculation from a k-mer count histogram (T3.5).
+- Added run configuration supporting `virus` and `assembly` presets (T4.1).
+- Added input resolution into classes, samples, and a preset (T4.2).
+- Added sample k-mer sets and an accumulator for prevalence and total counts (T4.3).
+- Added `RefSet` of sorted distinct reference k-mers (T4.4).
+- Added selection of informative and exclusive k-mers at the entropy threshold (T4.5).
+- Added the `exclusive_kmers` binding and switched `get-only-kmers` to the new core (T4.6).
+- Added minimizer hashing and bin assignment for k-mers (T5.1).
+- Added `PartitionedAccumulator` with in-memory bins (T5.2).
+- Packed super-k-mers at two bits per base (T5.3).
+- Added disk spilling for partitioned counts within a memory budget (T5.4).
+- Added `--memory` and `--threads` options to `get-only-kmers` (T5.5).
+- Added Criterion benchmarks and a v1.3.0 comparison script (T5.6).
+- Added reference contigs and `RefPositions` for unique k-mers (T6.1).
+- Added `find_runs` to detect anchorable runs of non-reference k-mers (T6.2).
+- Added run flank placement and substitution extraction (T6.3).
+- Added indel calling with left-normalisation and affine alignment (T6.4).
+- Added reporting for `DEL`, `INS`, `INV`, and `BND` structural signals (T6.5).
+- Added `call_sample`, `aggregate`, and `call_class` to the variant caller (T6.6).
+- Added `AnchorSource` with full and on-demand reference indexes (T6.7).
+- Wired `get-mutations` to the anchor-based variant caller (T6.8).
+- Fixed flank placement to accept a flank only on collinear anchors (T6.10).
+- Added a comparison between GRAMEP 1.3.0, built separately from its tag, and the anchor-based variant caller (T6.9).
+- Added `mutations.vcf` writer (T7.1).
+- Added table and BED writers in `gramep-core` (T7.2).
+- Annotated mutations with the most specific GFF3 feature and passed `--apath` annotations to the caller (T7.3).
+- Added `consensus.fasta` writer (T7.4).
+- Added SHA-256, UTC timestamp, and `SOURCE_DATE_EPOCH` helpers to complete the `run.json` manifest (T7.5).
+- Updated `get-intersection` to read `mutations.tsv` (T7.6).
+- Added compressed sparse row count matrices in `gramep-core` and exposed `gramep.features.count_matrix` (T8.1).
+- Added `include_ids` support to `exclusive_kmers` (T8.2).
+- Added the `syn_classes` test fixture and `gramep.evaluate` for cross-validation without data leakage (T8.3).
+- `classify` writes a skops model directory (`model/kmers.txt`, `model.skops`, `metadata.json`) and `evaluation.tsv` from cross-validation with k-mer selection inside each fold (T8.4).
+- `predict --model` reads the model directory and writes `predictions.tsv`, with `unassigned` below probability 0.5 and a warning for samples seen in training (T8.5).
+- Removed the 1.x caller, classifier and Python modules, and the `pandas`, `gffpandas`, `joblib`, `joblib-progress` and `seaborn` dependencies (T8.6).
+- Added reference uniqueness analysis and `choose_k` (T9.1, T9.2).
+- Added `auto_k` to count informative runs on a subsample and wired `--word auto` (T9.3).
+- Added a comparison between automatic `k` selection and `k = 15` (T9.4).
+- The `virus` preset defaults to `--word 15`; the `assembly` preset still requires `--word` (T9.4).
+- Added the k-mer subsampling stability diagnostic core (T9.5).
+- Wired the stability diagnostic into `get-only-kmers` and `get-mutations` (T9.5).
+- The low-confidence warning judges the largest subsample size of at most half the class (T9.5).
+- Removed the `grid-search` command (T9.6).
+- Multilevel maximum-entropy threshold, the new default (`--cut multilevel`); `--cut classical` keeps the 1.x single cut (T9.7).
+- A sample carries an event only when one of its exclusive k-mers covers it; `n_kmers` counts those k-mers (T6.10).
+- Added density windows and callable base counts (T10.1).
+- Added Poisson and negative-binomial hotspot detection (T10.2).
+- The hotspot background (rate and negative-binomial dispersion) is fitted by truncated maximum likelihood, with a likelihood-ratio test against Poisson (T10.8).
+- get-mutations reads the genomes of a class in chunks while calling mutations, lowering peak memory (T12.3).
+- Wired mutation density and hotspot outputs into `get-mutations` (T10.3).
+- Added the `gramep.plots` module and generated class plots after `get-mutations` (T10.4).
+- Added the HTML report draft generator (T10.5).
+- Fixed hotspot and gene ID indexing in plots (T10.4).
+- Added interactive Plotly figures to `report.html` (T10.6).
+- Added `gramep.errors` with structured `Error:` and `Hint:` messages (T11.1).
+- Added a progress callback, stderr progress output, `--quiet`, and a stdout summary table (T11.2).
+- Dropped `biopython` and declared `numpy` and `scipy` as dependencies (T11.3).
+- Configured `abi3` wheel builds for four Linux targets (T11.4).
+- Added 2.0 documentation, virus, bacterium, and multi-contig tutorials, and output file reference pages (T11.5).

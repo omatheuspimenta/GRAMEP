@@ -1,0 +1,124 @@
+[page]
+title = "GRAMEP report"
+
+[header]
+tool = "GRAMEP"
+version_label = "Version"
+date_label = "Date"
+command_label = "Command"
+class_label = "Class"
+nav_label = "Sections"
+
+[banner]
+lead = "Low-confidence warning from subsampling stability check:"
+
+[strand]
+stranded = "strand-specific"
+canonical = "canonical"
+
+[frequency]
+prevalence = "the number of samples containing each k-mer"
+total = "the total number of k-mer occurrences across all samples"
+
+[k_mode]
+fixed = "fixed"
+auto = "automatically selected"
+
+[summary]
+heading = "Summary"
+intro = "Run counts for class {class_name}."
+metric_header = "Metric"
+value_header = "Value"
+
+[summary.fields]
+"counts.n_samples" = "Samples"
+"k_selection.value" = "k-mer length"
+"counts.threshold" = "Entropy threshold"
+"counts.n_informative" = "Informative k-mers"
+"counts.n_exclusive" = "Exclusive k-mers"
+"counts.n_events" = "Mutation events"
+"counts.n_signals" = "Placed structural signals"
+"counts.n_unplaced" = "Unplaced structural signals"
+"density.n_islands" = "Hotspot islands"
+
+[kmers]
+heading = "K-mer selection"
+k_fixed = "The k-mer length was {value} ({mode})."
+k_auto = "The k-mer length was {value} ({mode}; {reason})."
+threshold = "The threshold was {threshold}, giving {n_informative} informative k-mers ({n_exclusive} exclusive and {n_shared_informative} shared with the reference)."
+plot_caption = "Cumulative entropy curve and selected threshold."
+plot_unavailable = "The threshold plot is not available."
+
+[mutations]
+heading = "Mutations"
+counts = "Calling reported {n_events} mutation events, {n_signals} placed structural signals, and {n_unplaced} unplaced signals."
+lollipop_caption = "Mutation positions and sample fractions."
+lollipop_omitted = "More than 300 mutations were called; the lollipop chart is omitted and the density map is shown below."
+plot_unavailable = "The mutation plot is not available."
+table_unavailable = "The mutations table is not available."
+none = "No mutations were called."
+showing = "Showing {shown} of {total} mutations."
+
+[mutations.columns]
+pos = "Position"
+ref = "Reference"
+alt = "Alternate"
+type = "Type"
+fraction = "Fraction"
+gene = "Gene"
+
+[distribution]
+heading = "Genome distribution"
+density_caption = "Mutation density and hotspot intervals along contigs."
+rainfall_caption = "Distance between consecutive mutations along contigs."
+samples_caption = "Mutation counts per sample and genome window."
+density_unavailable = "The density map plot is not available."
+rainfall_unavailable = "The rainfall plot is not available."
+samples_unavailable = "The sample heatmap plot is not available."
+
+[hotspots]
+heading = "Hotspots"
+summary = "Density used {window}-bp windows ({n_windows} total, {n_masked} masked) under the {model} model."
+nb_fallback = "The negative binomial fit fell back to the Poisson model."
+unavailable = "Hotspot results are not available."
+none = "No hotspot islands were found."
+
+[hotspots.columns]
+contig = "Contig"
+start0 = "Start"
+end0 = "End"
+n_sites = "Sites"
+fold = "Fold"
+q_poisson = "Poisson q"
+q_nb = "NB q"
+confidence = "Confidence"
+
+[sufficiency]
+heading = "Sample sufficiency"
+pool = "Subsampling used a pool of {pool} samples with scale factor {scale}."
+unavailable = "Sample sufficiency results are not available."
+
+[sufficiency.columns]
+n_samples = "Samples"
+mean_jaccard = "Mean Jaccard to full"
+
+[classification]
+heading = "Classification"
+key_header = "Field"
+value_header = "Value"
+
+[methods]
+heading = "Methods"
+citation = "Pimenta-Zanon, M.H., Kashiwabara, A.Y., Vanzela, A.L.L. et al. GRAMEP: an alignment-free method based on the maximum entropy principle for identifying SNPs. BMC Bioinformatics 26, 66 (2025). https://doi.org/10.1186/s12859-025-06037-z"
+paragraph = "Variant calling used k-mer length {k} with {strand} counting and k-mer frequency defined as {frequency}. K-mers with count at least {threshold} were retained by the maximum-entropy threshold. Reference: {citation}"
+
+[parameters]
+heading = "Parameters and inputs"
+param_header = "Parameter"
+value_header = "Value"
+input_header = "Input"
+path_header = "Path"
+sha_header = "SHA-256"
+reference_label = "Reference"
+sample_label = "Sample"
+annotation_label = "Annotation"

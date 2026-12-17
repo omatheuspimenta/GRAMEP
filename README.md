@@ -7,93 +7,40 @@
 [![CI](https://github.com/omatheuspimenta/GRAMEP/actions/workflows/ci.yml/badge.svg)](https://github.com/omatheuspimenta/GRAMEP/actions/workflows/ci.yml)
 [![pypi](https://badge.fury.io/py/gramep.svg)](https://pypi.org/project/gramep/)
 
-**GRAMEP** is a powerful, Python-based tool designed for the precise identification of Single Nucleotide Polymorphisms (SNPs) within biological sequences.  It goes beyond basic SNP identification, offering advanced functionalities including:
+GRAMEP identifies genomic mutations without sequence alignment. It extracts k-mers exclusive to a sample class relative to a reference, applies a maximum-entropy threshold, and calls SNPs, indels, and hotspots.
 
-* **Intersection analysis:** Analyze mutations found in different variants to identify shared mutations.
-* **Classification model training:** Train a classification model to predict the class of new sequences.
+For full details, see the [documentation](https://gramep.readthedocs.io/).
 
-GRAMEP is accessible through a robust and intuitive Command-Line Interface (CLI). The primary command is `gramep`, with sub-commands for each action the application can perform.
+## Quick start
 
+GRAMEP requires Python 3.14 or newer.
 
-For detailed information, access the [documentation](https://gramep.readthedocs.io/).
-
-## How to install
-
-The use of `pipx` is recommended for installing GRAMEP:
-
-
-```bash
-pipx install gramep
-```
-
-Although this is only a recommendation, you can also install the project with the manager of your choice. For example, `pip`:
-
+### Install
 
 ```bash
 pip install gramep
 ```
 
-## Quick Guide
-
-### Identifying the most informative SNPs
-
-To identify the most informative Single Nucleotide Polymorphisms (SNPs) using GRAMEP, you will utilize the `get-mutations` command. Below, you will find the basic usage of this command:
+For interactive Plotly figures in HTML reports:
 
 ```bash
-gramep get-mutations [OPTIONS]
+pip install "gramep[interactive]"
 ```
 
-For detailed information on available options and how to use them, simply enter the following command:
+### Run
 
 ```bash
-gramep get-mutations --help
+gramep get-mutations --rpath reference.fasta --spath variant.fasta --word 15 --step 1 --save-path results
 ```
 
-This will provide you with comprehensive guidance on how to make the most of the `get-mutations` command, allowing you to efficiently analyze and extract valuable SNPs from your biological sequences.
+### Outputs
 
-### Identifying Mutation Intersection Between Variants
+Results are written to `results/<class>/` and include:
 
-To identify the intersection of mutations present in two or more variants of the same organism, you can utilize the `get-intersection`` command provided by GRAMEP. Below, we outline the basic usage of this command:
-
-```bash
-gramep get-intersection [OPTIONS]
-```
-
-This command allows you to analyze and find common mutations shared among multiple variant sequences. For detailed information on available options and how to make the most of the `get-intersection` command, simply use the `--help` flag:
-
-```bash
-gramep get-intersection --help
-```
-
-### Classifying Biological Sequences
-
-To classify biological sequences using GRAMEP, you can utilize the `classify` command. Here is the basic usage of this command:
-
-```bash
-gramep classify [OPTIONS]
-```
-
-This command allows you to perform sequence classification tasks with ease. For detailed information on available options and how to use them effectively, use the `--help` flag:
-
-```bash
-gramep classify --help
-```
-
-### Predicting Biological Sequences
-
-The `predict` command of GRAMEP is used to perform class predictions on new biological sequences after training a classification model. Below, you'll find the basic usage of this command:
-
-```bash
-gramep predict [OPTIONS]
-```
-
-This command allows you to leverage your trained classification model to predict the classes of new biological sequences. For detailed information on available options and how to use them effectively, utilize the `--help` flag:
-
-```bash
-gramep predict --help
-```
-
-**Note:** Models saved by `classify` depend on the scikit-learn version used to train them. Models trained with an earlier GRAMEP version are not supported by this release and must be retrained with `gramep classify`.
+- `mutations.vcf`, `mutations.tsv`, `mutations.bed`, `per_sample.tsv`, `consensus.fasta`
+- `kmers.tsv`, `threshold.tsv`, `stability.tsv`, `structural_signals.tsv`
+- `density.bedGraph`, `hotspots.tsv`, `hotspots.bed`
+- `plots/`, `run.json`, and `report.html`
 
 ## Citation
 > Pimenta-Zanon, M.H., Kashiwabara, A.Y., Vanzela, A.L.L. et al. GRAMEP: an alignment-free method based on the maximum entropy principle for identifying SNPs. BMC Bioinformatics 26, 66 (2025). https://doi.org/10.1186/s12859-025-06037-z

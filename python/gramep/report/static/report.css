@@ -1,0 +1,164 @@
+:root {
+  --accent: #1f4e79;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 2rem 1.25rem;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #1a1a1a;
+  background-color: #ffffff;
+}
+
+main,
+header {
+  max-width: 60rem;
+  margin: 0 auto;
+}
+
+header {
+  border-bottom: 1px solid #d4d4d4;
+  padding-bottom: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+header h1 {
+  margin: 0 0 0.5rem 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 0 0 0.75rem 0;
+  color: #4a4a4a;
+  font-size: 0.9rem;
+}
+
+.meta span strong {
+  color: #1a1a1a;
+  font-weight: 600;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  font-size: 0.9rem;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+.banner {
+  max-width: 60rem;
+  margin: 0 auto 1.5rem auto;
+  padding: 0.75rem 1rem;
+  border: 1px solid #d4d4d4;
+  border-left: 4px solid var(--accent);
+  border-radius: 4px;
+  background-color: #f5f5f5;
+}
+
+.banner p {
+  margin: 0 0 0.35rem 0;
+  font-weight: 600;
+}
+
+.banner ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+section {
+  margin-bottom: 2.25rem;
+}
+
+h2 {
+  margin: 0 0 0.75rem 0;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid #d4d4d4;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+p {
+  margin: 0 0 0.75rem 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0 1rem 0;
+  font-size: 0.92rem;
+}
+
+th,
+td {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid #d4d4d4;
+  text-align: left;
+  vertical-align: top;
+}
+
+thead th {
+  border-bottom: 2px solid #999999;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+tbody tr:hover {
+  background-color: #fafafa;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  word-break: break-all;
+}
+
+figure {
+  margin: 1rem 0 1.5rem 0;
+  padding: 0.75rem;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  background-color: #ffffff;
+}
+
+figure svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+figcaption {
+  margin-top: 0.5rem;
+  color: #555555;
+  font-size: 0.88rem;
+}
+
+pre {
+  padding: 0.75rem;
+  border: 1px solid #d4d4d4;
+  border-radius: 4px;
+  background-color: #f5f5f5;
+  overflow-x: auto;
+  font-size: 0.85rem;
+}

@@ -11,7 +11,7 @@ theme:
       primary: light blue
       accent: deep purple
       toggle:
-        icon: material/brightness-7 
+        icon: material/brightness-7
         name: Switch to dark mode
 
     # Palette toggle for dark mode
@@ -20,10 +20,7 @@ theme:
       accent: deep purple
       toggle:
         icon: material/brightness-4
-        name: Switch to light mode  
-    # scheme: slate
-    # primary: blue grey
-    # accent: indigo
+        name: Switch to light mode
   logo: assets/logo.png
   favicon: assets/logo.png
   icon:
@@ -32,11 +29,10 @@ theme:
     - navigation.path
 
 markdown_extensions:
-  - attr_list
   - admonition
-  - pymdownx.emoji:
-      emoji_index: !!python/name:material.extensions.emoji.twemoji
-      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - attr_list
+  - pymdownx.superfences
+  - tables
 
 extra_css:
   - stylesheets/extra.css
@@ -45,11 +41,46 @@ watch:
   - python/gramep
 
 plugins:
-- macros
-- termynal
-- mkdocstrings:
-    handlers:
-      python:
-        paths: [python/gramep]
-- search:
-    lang: en
+  - search:
+      lang: en
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [python]
+          options:
+            show_source: false
+            docstring_style: google
+
+nav:
+  - Home: index.md
+  - Installation: install.md
+  - Which command: which-command.md
+  - Tutorials:
+      - Overview: tutorials/index.md
+      - SARS-CoV-2 lineages: tutorials/virus.md
+      - Bacterial isolates: tutorials/bacterium.md
+      - Several contigs: tutorials/multi-chromosome.md
+  - Output files:
+      - Overview: outputs/index.md
+      - mutations.vcf: outputs/mutations-vcf.md
+      - mutations.tsv: outputs/mutations-tsv.md
+      - mutations.bed: outputs/mutations-bed.md
+      - per_sample.tsv: outputs/per-sample-tsv.md
+      - kmers.tsv: outputs/kmers-tsv.md
+      - threshold.tsv: outputs/threshold-tsv.md
+      - structural_signals.tsv: outputs/structural-signals-tsv.md
+      - density.bedGraph: outputs/density-bedgraph.md
+      - hotspots.tsv: outputs/hotspots-tsv.md
+      - hotspots.bed: outputs/hotspots-bed.md
+      - consensus.fasta: outputs/consensus-fasta.md
+      - stability.tsv: outputs/stability-tsv.md
+      - run.json: outputs/run-json.md
+      - report.html: outputs/report-html.md
+      - plots/: outputs/plots.md
+      - intersections.tsv: outputs/intersections-tsv.md
+      - model/: outputs/model-dir.md
+      - evaluation.tsv: outputs/evaluation-tsv.md
+      - predictions.tsv: outputs/predictions-tsv.md
+  - Troubleshooting: troubleshooting.md
+  - Migrating from 1.x: migration.md
+  - Python API: api.md

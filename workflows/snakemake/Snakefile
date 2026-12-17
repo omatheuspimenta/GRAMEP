@@ -1,0 +1,56 @@
+import re
+from pathlib import Path
+
+configfile: str(Path(workflow.basedir) / 'config.yaml')
+
+OUTPUTS = [
+    'mutations.vcf',
+    'mutations.tsv',
+    'mutations.bed',
+    'per_sample.tsv',
+    'kmers.tsv',
+    'threshold.tsv',
+    'structural_signals.tsv',
+    'density.bedGraph',
+    'hotspots.tsv',
+    'hotspots.bed',
+    'consensus.fasta',
+    'stability.tsv',
+    'run.json',
+    'report.html',
+]
+
+CLASS_NAME_RE = r'(\.(fasta|fa|fna|fas))?(\.(gz|bz2|xz|zst))?$'
+
+
+def class_name(path):
+    return re.sub(CLASS_NAME_RE, '', Path(path).name, flags=re.I)
+
+
+CLASSES = {class_name(p): p for p in config['samples']}
+
+
+rule all:
+    input:
+        expand(
+            '{outdir}/{cls}/{name}',
+            outdir=config['outdir'],
+            cls=CLASSES,
+            name=OUTPUTS,
+        ),
+
+
+rule get_mutations:
+    input:
+        reference=config['reference'],
+        samples=lambda wc: CLASSES[wc.cls],
+    output:
+        expand(config['outdir'] + '/{{cls}}/{name}', name=OUTPUTS),
+    params:
+        word=config['word'],
+        extra=config.get('extra', ''),
+    shell:
+        'gramep get-mutations --rpath {input.reference} '
+        '--spath {input.samples} --word {params.word} --step 1 '
+        '--save-path ' + config['outdir'] + ' --force --quiet '
+        '{params.extra}'

@@ -9,7 +9,7 @@ runner = CliRunner()
 @mark.parametrize(
     'objective', ['get-mutations', 'get-intersection', 'classify', 'predict']
 )
-def test_gramep_from_configfile(objective, caplog):
+def test_gramep_from_configfile(objective, caplog, config_file):
     result = runner.invoke(
         app,
         [
@@ -17,7 +17,7 @@ def test_gramep_from_configfile(objective, caplog):
             '--objective',
             objective,
             '--config-file',
-            'data/parameters.ini',
+            config_file,
         ],
     )
     assert result.exit_code == 0

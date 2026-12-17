@@ -2,38 +2,21 @@
 analysis
 ========================
 
-This module provides functions for analyzing exclusive k-mers obtained using the \
-    maximum entropy principle.
+This module computes mutation intersections across classes.
 
 Contents:
-    * mutations_analysis: Perform k-mers analysis and optionally generate a report.
-    * variants_analysis: Perform variants analysis based on intersection selection.
-
-Todo:
-    * Implement tests.
+    * mutation_intersections: Compute mutation intersections across classes.
 """
 
+import csv
 from collections import defaultdict
+from itertools import combinations
+from pathlib import Path
 
-import numpy as np
-import pandas as pd
-from joblib import Parallel, delayed
-from joblib_progress import joblib_progress
 from matplotlib import pyplot as plt
-from rich.progress import (
-    BarColumn,
-    Progress,
-    SpinnerColumn,
-    TaskProgressColumn,
-    TextColumn,
-    TimeElapsedColumn,
-)
 from upsetplot import from_contents, plot
 
-from gramep.data_io import load_variants_exclusive
-from gramep.helpers import make_report
 from gramep.messages import Messages
-from gramep.utilrs import kmers_analysis, variants_intersection
 
 message = Messages()
 """
@@ -41,135 +24,115 @@ Set the Message class for logging.
 """
 
 
-def mutations_analysis(
-    seq_path: str,
-    ref_path: str,
-    seq_kmers_exclusive: list[str],
-    kmers_positions: defaultdict[str, list[int]],
-    word: int,
-    step: int,
-    snps_max: int,
-    annotation_dataframe: pd.DataFrame,
-    sequence_interval: pd.Series,
-    mode: str = 'snps',
-    create_report: bool = False,
-    chunk_size: int = 100,
-) -> (
-    tuple[defaultdict[str, list[str]], np.ndarray]
-    | tuple[None, None]
-    | tuple[defaultdict[str, list[str]], None]
-):
-    """
-    Perform k-mers analysis and optionally generate a report.
+def _read_mutations(
+    path: Path, sort_keys: dict[str, tuple[str, int, str, str]]
+) -> set[str]:
+    """Read mutation labels from a mutations.tsv file."""
+    labels: set[str] = set()
+    with path.open('r', encoding='utf-8', newline='') as handle:
+        for row in csv.DictReader(handle, delimiter='\t'):
+            key = (row['contig'], int(row['pos']), row['ref'], row['alt'])
+            label = f'{key[0]}:{key[1]}{key[2]}>{key[3]}'
+            sort_keys[label] = key
+            labels.add(label)
+    return labels
 
-    This function performs k-mers analysis on the provided sequence data, exclusive \
-        k-mers, and annotations. It calculates exclusive adjacencies, checks \
-        differences, and returns results in a tuple. If 'create_report' is \
-        set to True, a report is generated.
+
+def mutation_intersections(
+    save_path: str, selection: str = 'ALL'
+) -> dict[str, list[str]]:
+    """
+    Compute mutation intersections across class folders.
+
+    Reads ``mutations.tsv`` from each class directory under ``save_path``,
+    writes ``intersections.tsv`` and ``intersections.png``, and returns the
+    non-empty intersections sorted by ``(n_classes, key)``.
 
     Args:
-        seq_path (str): The path to the file containing the sequences in FASTA format.
-        ref_path (str): The path to the reference sequence data file.
-        seq_kmers_exclusive (list[str]): A list of exclusive k-mers.
-        word (int): The length of each k-mer.
-        step (int): The step size for moving the sliding window.
-        snps_max (int): The maximum number of SNPs allowed.
-        annotation_dataframe (pd.DataFrame): DataFrame containing sequence annotations.
-        sequence_interval (pd.Series): Series containing sequence intervals.
-        create_report (bool, optional): Whether to generate a report. Default is False.
-        chunk_size (int, optional): The chunk size for loading sequences. \
-        Default is 100.
+        save_path (str): Directory containing per-class mutation folders.
+        selection (str, optional): ``'ALL'`` for all non-empty subsets of at
+            least two classes, or class names joined by ``'-'``.
 
     Returns:
-        tuple[defaultdict[str, list[str]], np.ndarray]: A tuple containing results \
-            of k-mers analysis and optionally a generated report.
+        dict[str, list[str]]: Mapping from class combination to sorted labels.
     """
-
-    progress = Progress(
-        SpinnerColumn(),
-        TaskProgressColumn(),
-        TextColumn('[progress.description]{task.description}'),
-        BarColumn(),
-        TimeElapsedColumn(),
+    root = Path(save_path)
+    classes = sorted(
+        p.name
+        for p in root.iterdir()
+        if p.is_dir() and (p / 'mutations.tsv').is_file()
     )
-
-    if len(seq_kmers_exclusive) == 0:
-        message.error_no_exclusive_kmers()
-        return None, None
-
-    with progress:
-        progress.add_task(
-            '[cyan] Getting SNPs positions...',
-            total=None,
-        )
-        diffs_positions = kmers_analysis(
-            seq_path=seq_path,
-            ref_path=ref_path,
-            exclusive_kmers=seq_kmers_exclusive,
-            final_positions=kmers_positions,
-            k=word,
-            step=step,
-            max_dist=snps_max,
-            mode=mode,
-            batch_size=chunk_size,
+    if len(classes) < 2:
+        raise ValueError(
+            'at least two class folders with mutations.tsv are needed '
+            f'in {save_path}'
         )
 
-    if create_report:
-        with joblib_progress(
-            'Creating report ...', total=len(diffs_positions)
-        ):
-            report_list = Parallel(n_jobs=-2)(
-                delayed(make_report)(
-                    diffs_positions[key],
-                    key,
-                    sequence_interval,
-                    annotation_dataframe,
-                )
-                for key in diffs_positions.keys()
-            )
-        report = np.hstack(report_list)
-
-        return diffs_positions, report
+    sort_keys: dict[str, tuple[str, int, str, str]] = {}
+    if selection == 'ALL':
+        involved = classes
+        class_sets = {
+            name: _read_mutations(root / name / 'mutations.tsv', sort_keys)
+            for name in involved
+        }
+        label_classes: dict[str, list[int]] = defaultdict(list)
+        for idx, name in enumerate(involved):
+            for label in class_sets[name]:
+                label_classes[label].append(idx)
+        groups: dict[frozenset[int], list[str]] = defaultdict(list)
+        for label, idxs in label_classes.items():
+            if len(idxs) >= 2:
+                groups[frozenset(idxs)].append(label)
+        raw_results: dict[tuple[int, ...], set[str]] = defaultdict(set)
+        for fs, labels in groups.items():
+            sorted_idxs = sorted(fs)
+            for size in range(2, len(sorted_idxs) + 1):
+                for sub in combinations(sorted_idxs, size):
+                    raw_results[sub].update(labels)
+        keyed = [
+            (len(sub), '-'.join(involved[i] for i in sub), labels)
+            for sub, labels in raw_results.items()
+            if labels
+        ]
+        keyed.sort(key=lambda item: (item[0], item[1]))
+        result = {
+            key: sorted(labels, key=sort_keys.__getitem__)
+            for _, key, labels in keyed
+        }
     else:
-        return diffs_positions, None
+        involved = selection.split('-')
+        known = set(classes)
+        for name in involved:
+            if name not in known:
+                raise ValueError(
+                    f'unknown class {name}; available: {", ".join(classes)}'
+                )
+        if len(involved) < 2 or len(set(involved)) != len(involved):
+            raise ValueError(
+                f'select at least two different classes: {selection}'
+            )
+        class_sets = {
+            name: _read_mutations(root / name / 'mutations.tsv', sort_keys)
+            for name in involved
+        }
+        common = set.intersection(*(class_sets[name] for name in involved))
+        result = (
+            {selection: sorted(common, key=sort_keys.__getitem__)}
+            if common
+            else {}
+        )
 
+    tsv_path = root / 'intersections.tsv'
+    with tsv_path.open('w', encoding='utf-8', newline='\n') as handle:
+        handle.write('classes\tn\tmutations\n')
+        for key, labels in result.items():
+            handle.write(f'{key}\t{len(labels)}\t{",".join(labels)}\n')
 
-def variants_analysis(
-    save_path: str, intersection_seletion: str = 'ALL'
-) -> defaultdict[str, list[str]]:
-    """
-    Perform variants analysis based on intersection selection.
+    sets = {name: class_sets[name] for name in involved}
+    if any(sets.values()):
+        plot(from_contents(sets))
+        plt.savefig(root / 'intersections.png')
+        plt.close('all')
 
-    This function performs variants analysis based on the specified intersection \
-        selection criteria.
-    It reads variant data from the provided file and returns a defaultdict \
-        containing analysis results.
-
-    Args:
-        save_path (str): The path to the file containing variant data.
-        intersection_seletion (str, optional): Criteria for selecting which variants \
-        to intersect. To specify the variants for intersection, provide them \
-        separated by '-'. For example: 'variant1-variant2-variant3'. Default is 'ALL'.
-
-    Returns:
-        defaultdict[str, list[str]]: A defaultdict containing analysis results.
-    
-    """
-    variants_exclusive_kmers, variants_names = load_variants_exclusive(
-        save_path
-    )
-
-    intersection_kmers, intersection_kmers_sets = variants_intersection(
-        variants_exclusive_kmers, variants_names, intersection_seletion
-    )
-
-    with open(save_path + '/intersections.txt', 'a') as export_file:
-        export_file.write('INTERSECTIONS\n')
-        for k, v in intersection_kmers.items():
-            export_file.write(str(k) + ': ' + str(', '.join(v)) + '\n')
-
-    plot(from_contents(intersection_kmers_sets))
-    plt.savefig(save_path + '/intersections.png')
-
-    message.info_intersections_saved(save_path + '/intersections.txt')
-    return intersection_kmers
+    message.info_intersections_saved(str(tsv_path))
+    return result

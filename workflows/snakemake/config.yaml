@@ -1,0 +1,6 @@
+reference: tests/data/syn_snp/reference.fasta
+samples:
+  - tests/data/syn_snp/variant.fasta
+word: 15
+outdir: results
+extra: ''

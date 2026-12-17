@@ -1,6 +1,4 @@
-from shutil import rmtree
-
-from pytest import fixture, mark
+from pytest import mark
 from typer.testing import CliRunner
 
 from gramep.cli import app
@@ -12,12 +10,6 @@ SEQ_PATH = 'data/VOCs/'
 ANNOT_PATH = (
     'data/reference_annotation/GCF_009858895.2_ASM985889v3_genomic.gff'
 )
-SAVE_PATH = 'data/output/mutations/'
-
-
-@fixture(scope='module', autouse=True)
-def remove_save_path():
-    rmtree('data/output/', ignore_errors=True)
 
 
 def test_stdout():
@@ -39,7 +31,7 @@ def test_stdout_without_version():
         'Gamma.fasta',
     ],
 )
-def test_get_mutations_with_report_and_kmers(variant, caplog):
+def test_get_mutations_voc(variant, tmp_path):
     result = runner.invoke(
         app,
         [
@@ -51,40 +43,7 @@ def test_get_mutations_with_report_and_kmers(variant, caplog):
             '--apath',
             ANNOT_PATH,
             '--save-path',
-            SAVE_PATH,
-            '-w',
-            '10',
-            '-s',
-            '1',
-            '--create-report',
-        ],
-    )
-    assert result.exit_code == 0
-    assert 'Done!' in caplog.text
-
-
-@mark.parametrize(
-    'variant',
-    [
-        'Alpha.fasta',
-        'Beta.fasta',
-        'Delta.fasta',
-        'Gamma.fasta',
-    ],
-)
-def test_get_mutations_without_report(variant, caplog):
-    result = runner.invoke(
-        app,
-        [
-            'get-mutations',
-            '--rpath',
-            REF_PATH,
-            '--spath',
-            SEQ_PATH + variant,
-            '--apath',
-            ANNOT_PATH,
-            '--save-path',
-            SAVE_PATH,
+            str(tmp_path),
             '-w',
             '10',
             '-s',
@@ -92,70 +51,17 @@ def test_get_mutations_without_report(variant, caplog):
         ],
     )
     assert result.exit_code == 0
-    assert 'Done!' in caplog.text
-
-
-@mark.parametrize(
-    'variant',
-    [
-        'Alpha.fasta',
-        'Beta.fasta',
-        'Delta.fasta',
-        'Gamma.fasta',
-    ],
-)
-def test_get_mutations_complete(variant, caplog):
-    result = runner.invoke(
-        app,
-        [
-            'get-mutations',
-            '--rpath',
-            REF_PATH,
-            '--spath',
-            SEQ_PATH + variant,
-            '--apath',
-            ANNOT_PATH,
-            '--save-path',
-            SAVE_PATH,
-            '-w',
-            '10',
-            '-s',
-            '1',
-            '--snps-max',
-            '1',
-            '-d',
-            'DNA',
-            '--create-report',
-        ],
+    assert 'Mutations:' in result.output
+    class_name = variant.removesuffix('.fasta')
+    tsv = tmp_path / class_name / 'mutations.tsv'
+    header = tsv.read_text(encoding='utf-8').splitlines()[0]
+    assert header == (
+        'contig\tpos\tref\talt\ttype\tn_samples\tn_total\tfraction\t'
+        'n_kmers\tgene\tfeature_type\tproduct'
     )
-    assert result.exit_code == 0
-    assert 'Done!' in caplog.text
 
 
-def test_get_mutations_error_no_kmers(caplog):
-    result = runner.invoke(
-        app,
-        [
-            'get-mutations',
-            '--rpath',
-            REF_PATH,
-            '--spath',
-            SEQ_PATH + 'Omicron.fasta',
-            '--apath',
-            ANNOT_PATH,
-            '--save-path',
-            SAVE_PATH,
-            '-w',
-            '3',
-            '-s',
-            '1',
-        ],
-    )
-    assert result.exit_code == 1
-    assert 'No exclusive kmers were identified.' in caplog.text
-
-
-def test_get_mutations_error_no_kmers_no_annotation(caplog):
+def test_get_mutations_no_exclusive_kmers(tmp_path):
     result = runner.invoke(
         app,
         [
@@ -165,22 +71,24 @@ def test_get_mutations_error_no_kmers_no_annotation(caplog):
             '--spath',
             SEQ_PATH + 'Omicron.fasta',
             '--save-path',
-            SAVE_PATH,
+            str(tmp_path),
             '-w',
             '3',
             '-s',
             '1',
-            '--create-report',
         ],
     )
-    assert result.exit_code == 1
-    assert 'No exclusive kmers were identified.' in caplog.text
+    assert result.exit_code == 0
+    assert 'Mutations: 0 events' in result.output
+    tsv = tmp_path / 'Omicron' / 'mutations.tsv'
+    lines = tsv.read_text(encoding='utf-8').splitlines()
+    assert len(lines) == 1
 
 
-def test_get_intersection_default(caplog):
+def test_get_intersection_default(caplog, mutations_dir):
     result = runner.invoke(
         app,
-        ['get-intersection', '--save-path', SAVE_PATH],
+        ['get-intersection', '--save-path', mutations_dir, '--force'],
     )
     assert result.exit_code == 0
     assert 'Done!' in caplog.text
@@ -189,22 +97,25 @@ def test_get_intersection_default(caplog):
 @mark.parametrize(
     'intersection_seletion', ['Beta-Delta', 'Beta-Alpha', 'Beta-Delta-Alpha']
 )
-def test_get_intersection_with_selection(intersection_seletion, caplog):
+def test_get_intersection_with_selection(
+    intersection_seletion, caplog, mutations_dir
+):
     result = runner.invoke(
         app,
         [
             'get-intersection',
             '--save-path',
-            SAVE_PATH,
+            mutations_dir,
             '--intersection-seletion',
             intersection_seletion,
+            '--force',
         ],
     )
     assert result.exit_code == 0
     assert 'Done!' in caplog.text
 
 
-def test_get_mutations_all_dict(caplog):
+def test_get_mutations_all_dict(caplog, tmp_path):
     result = runner.invoke(
         app,
         [
@@ -214,7 +125,7 @@ def test_get_mutations_all_dict(caplog):
             '--spath',
             SEQ_PATH + 'Alpha.fasta',
             '--save-path',
-            SAVE_PATH,
+            str(tmp_path),
             '-w',
             '10',
             '-s',
@@ -227,7 +138,7 @@ def test_get_mutations_all_dict(caplog):
     assert 'Done!' in caplog.text
 
 
-def test_get_only_kmers(caplog):
+def test_get_only_kmers(caplog, mutations_dir):
     result = runner.invoke(
         app,
         [
@@ -241,7 +152,8 @@ def test_get_only_kmers(caplog):
             '-s',
             '1',
             '--save-path',
-            SAVE_PATH,
+            mutations_dir,
+            '--force',
         ],
     )
     assert result.exit_code == 0

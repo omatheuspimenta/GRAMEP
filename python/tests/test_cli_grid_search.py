@@ -1,32 +1,22 @@
-from pytest import mark
+import importlib.util
+from pathlib import Path
+
 from typer.testing import CliRunner
 
 from gramep.cli import app
 
 runner = CliRunner()
 
-REF_PATH = 'data/reference/SARS-CoV2_wuhan_refseq.fasta'
-SEQ_PATH = 'data/VOCs/'
 
-
-@mark.parametrize(
-    'variant',
-    [
-        'Alpha.fasta',
-        'Beta.fasta',
-        'Delta.fasta',
-        'Gamma.fasta',
-    ],
-)
-def test_grid_search(variant, caplog):
+def test_grid_search_removed():
     result = runner.invoke(
         app,
         [
             'grid-search',
             '--rpath',
-            REF_PATH,
+            'x',
             '--spath',
-            SEQ_PATH + variant,
+            'y',
             '-minw',
             '5',
             '-maxw',
@@ -37,5 +27,17 @@ def test_grid_search(variant, caplog):
             '3',
         ],
     )
+    assert result.exit_code == 2
+    assert '--word auto' in result.output
+
+
+def test_grid_search_hidden():
+    result = runner.invoke(app, ['--help'])
     assert result.exit_code == 0
-    assert 'Done!' in caplog.text
+    assert 'grid-search' not in result.output
+
+
+def test_no_thefuzz():
+    assert importlib.util.find_spec('gramep.grid_search') is None
+    pyproject = Path(__file__).resolve().parents[2] / 'pyproject.toml'
+    assert 'thefuzz' not in pyproject.read_text()
