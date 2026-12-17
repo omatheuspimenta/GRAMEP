@@ -16,6 +16,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: '3.14.10'
+          enable-cache: false
 
       - name: 'G1: cargo test'
         run: cargo test --workspace
@@ -36,6 +37,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: '3.14.10'
+          enable-cache: false
 
       - name: 'G2: clippy'
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -67,7 +69,7 @@ jobs:
         run: uv run maturin develop --release && uv run pytest python/tests -x -q
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v4.0.1
+        uses: codecov/codecov-action@v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 
