@@ -4,6 +4,7 @@ pub mod alphabet;
 pub mod annotate;
 pub mod autok;
 pub mod call;
+pub mod callable;
 pub mod config;
 pub mod count;
 pub mod density;

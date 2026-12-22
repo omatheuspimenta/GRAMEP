@@ -6,20 +6,26 @@
   <style>{{ css | safe }}</style>
 </head>
 <body>
-  <header>
-    <h1>{{ header.tool }}</h1>
-    <div class="meta">
-      <span><strong>{{ header.version_label }}:</strong> {{ header.version }}</span>
-      <span><strong>{{ header.date_label }}:</strong> {{ header.started }}</span>
-      <span><strong>{{ header.command_label }}:</strong> {{ header.command }}</span>
-      <span><strong>{{ header.class_label }}:</strong> {{ header.class_name }}</span>
+  <header class="masthead">
+    <img class="logo" src="{{ header.logo_src }}" alt="{{ header.logo_alt }}" width="101" height="64">
+    <div class="masthead-title">
+      <p class="eyebrow">{{ header.eyebrow }}</p>
+      <h1>{{ header.class_label }} {{ header.class_name }}</h1>
+      <p class="tagline">{{ header.tagline }}</p>
     </div>
-    <nav aria-label="{{ header.nav_label }}">
+    <dl class="meta">
+      <div><dt>{{ header.version_label }}</dt><dd>{{ header.version }}</dd></div>
+      <div><dt>{{ header.date_label }}</dt><dd>{{ header.date }}</dd></div>
+      <div><dt>{{ header.command_label }}</dt><dd class="mono">{{ header.command }}</dd></div>
+    </dl>
+  </header>
+  <nav class="toc" aria-label="{{ header.nav_label }}">
+    <div class="toc-inner">
       {% for item in nav %}
       <a href="#{{ item.id }}">{{ item.label }}</a>
       {% endfor %}
-    </nav>
-  </header>
+    </div>
+  </nav>
 
   {% if banner %}
   <div class="banner" id="low-confidence">
@@ -35,27 +41,42 @@
   <main>
     <section id="summary">
       <h2>{{ summary.heading }}</h2>
-      <p>{{ summary.intro }}</p>
-      <table id="summary-table">
-        <thead>
-          <tr>
-            <th>{{ summary.metric_header }}</th>
-            <th>{{ summary.value_header }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in summary.rows %}
-          <tr>
-            <th>{{ row.label }}</th>
-            <td data-field="{{ row.field }}">{{ row.value }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <p class="summary-sentence">{{ summary.sentence }}</p>
+      <div class="tiles">
+        {% for tile in summary.tiles %}
+        <div class="tile">
+          <p class="tile-value"{% if tile.field %} data-field="{{ tile.field }}"{% endif %}>{{ tile.value }}</p>
+          <p class="tile-label">{{ tile.label }}</p>
+          {% if tile.note %}
+          <p class="tile-note">{{ tile.note }}</p>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      <details>
+        <summary>{{ summary.details_label }}</summary>
+        <table id="summary-table">
+          <thead>
+            <tr>
+              <th>{{ summary.metric_header }}</th>
+              <th>{{ summary.value_header }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in summary.rows %}
+            <tr>
+              <th>{{ row.label }}</th>
+              <td data-field="{{ row.field }}">{{ row.value }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
     </section>
 
     <section id="kmers">
       <h2>{{ kmers.heading }}</h2>
+      <p class="lead">{{ kmers.lead }}</p>
       <p>{{ kmers.k_text }}</p>
       <p>{{ kmers.threshold_text }}</p>
       {% if kmers.svg %}
@@ -70,6 +91,7 @@
 
     <section id="mutations">
       <h2>{{ mutations.heading }}</h2>
+      <p class="lead">{{ mutations.lead }}</p>
       <p>{{ mutations.counts_text }}</p>
       {% if mutations.html %}
       <figure>
@@ -88,30 +110,48 @@
       <p>{{ mutations.table_unavailable }}</p>
       {% elif mutations.rows %}
       <p>{{ mutations.showing_text }}</p>
-      <table>
-        <thead>
-          <tr>
-            <th>{{ mutations.columns.pos }}</th>
-            <th>{{ mutations.columns.ref }}</th>
-            <th>{{ mutations.columns.alt }}</th>
-            <th>{{ mutations.columns.type }}</th>
-            <th>{{ mutations.columns.fraction }}</th>
-            <th>{{ mutations.columns.gene }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in mutations.rows %}
-          <tr>
-            <td>{{ row.pos }}</td>
-            <td class="mono">{{ row.ref }}</td>
-            <td class="mono">{{ row.alt }}</td>
-            <td>{{ row.type }}</td>
-            <td>{{ row.fraction }}</td>
-            <td>{{ row.gene }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              {% if mutations.annotated %}
+              <th>{{ mutations.columns.protein }}</th>
+              <th>{{ mutations.columns.nucleotide }}</th>
+              <th>{{ mutations.columns.gene }}</th>
+              <th>{{ mutations.columns.product }}</th>
+              {% else %}
+              <th>{{ mutations.columns.nucleotide }}</th>
+              {% endif %}
+              <th>{{ mutations.columns.type }}</th>
+              {% if mutations.show_contig %}
+              <th>{{ mutations.columns.contig }}</th>
+              {% endif %}
+              <th class="num">{{ mutations.columns.position }}</th>
+              <th>{{ mutations.columns.samples }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in mutations.rows %}
+            <tr>
+              {% if mutations.annotated %}
+              <td>{% if row.protein %}<strong>{{ row.protein }}</strong>{% else %}&#x2013;{% endif %}</td>
+              <td class="mono">{{ row.nucleotide }}</td>
+              <td>{{ row.gene }}</td>
+              <td>{{ row.product }}</td>
+              {% else %}
+              <td class="mono"><strong>{{ row.nucleotide }}</strong></td>
+              {% endif %}
+              <td class="type-cell"><span class="swatch" style="background-color: {{ row.colour }}"></span>{{ row.type }}</td>
+              {% if mutations.show_contig %}
+              <td>{{ row.contig }}</td>
+              {% endif %}
+              <td class="num">{{ row.position }}</td>
+              <td class="freq-cell"><span class="freq-bar"><span style="width: {{ row.bar_width }}"></span></span> <span class="freq-text">{{ row.samples_text }}</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       {% else %}
       <p>{{ mutations.none_text }}</p>
       {% endif %}
@@ -119,6 +159,7 @@
 
     <section id="distribution">
       <h2>{{ distribution.heading }}</h2>
+      <p class="lead">{{ distribution.lead }}</p>
       {% for fig in distribution.figures %}
       {% if fig.html %}
       <figure>
@@ -138,6 +179,7 @@
 
     <section id="hotspots">
       <h2>{{ hotspots.heading }}</h2>
+      <p class="lead">{{ hotspots.lead }}</p>
       {% if hotspots.summary_text %}
       <p>{{ hotspots.summary_text }}</p>
       {% endif %}
@@ -150,27 +192,31 @@
       <table>
         <thead>
           <tr>
-            <th>{{ hotspots.columns.contig }}</th>
-            <th>{{ hotspots.columns.start0 }}</th>
-            <th>{{ hotspots.columns.end0 }}</th>
-            <th>{{ hotspots.columns.n_sites }}</th>
-            <th>{{ hotspots.columns.fold }}</th>
+            <th>{{ hotspots.columns.location }}</th>
+            <th class="num">{{ hotspots.columns.length }}</th>
+            <th class="num">{{ hotspots.columns.n_sites }}</th>
+            <th class="num">{{ hotspots.columns.fold }}</th>
             <th>{{ hotspots.columns.q_poisson }}</th>
             <th>{{ hotspots.columns.q_nb }}</th>
             <th>{{ hotspots.columns.confidence }}</th>
+            {% if hotspots.show_genes %}
+            <th>{{ hotspots.columns.genes }}</th>
+            {% endif %}
           </tr>
         </thead>
         <tbody>
           {% for row in hotspots.rows %}
           <tr>
-            <td>{{ row.contig }}</td>
-            <td>{{ row.start0 }}</td>
-            <td>{{ row.end0 }}</td>
-            <td>{{ row.n_sites }}</td>
-            <td>{{ row.fold }}</td>
+            <td>{{ row.location }}</td>
+            <td class="num">{{ row.length }}</td>
+            <td class="num">{{ row.n_sites }}</td>
+            <td class="num">{{ row.fold }}</td>
             <td>{{ row.q_poisson }}</td>
             <td>{{ row.q_nb }}</td>
             <td>{{ row.confidence }}</td>
+            {% if hotspots.show_genes %}
+            <td>{{ row.genes }}</td>
+            {% endif %}
           </tr>
           {% endfor %}
         </tbody>
@@ -182,26 +228,41 @@
 
     <section id="sufficiency">
       <h2>{{ sufficiency.heading }}</h2>
+      <p class="lead">{{ sufficiency.lead }}</p>
       {% if sufficiency.pool_text %}
       <p>{{ sufficiency.pool_text }}</p>
       {% endif %}
+      {% if sufficiency.svg %}
+      <figure>
+        {{ sufficiency.svg | safe }}
+        <figcaption>{{ sufficiency.plot_caption }}</figcaption>
+      </figure>
+      {% else %}
+      <p>{{ sufficiency.plot_unavailable }}</p>
+      {% endif %}
+      {% if sufficiency.verdict %}
+      <p>{{ sufficiency.verdict }}</p>
+      {% endif %}
       {% if sufficiency.rows %}
-      <table>
-        <thead>
-          <tr>
-            <th>{{ sufficiency.columns.n_samples }}</th>
-            <th>{{ sufficiency.columns.mean_jaccard }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in sufficiency.rows %}
-          <tr>
-            <td>{{ row.n_samples }}</td>
-            <td>{{ row.mean_jaccard }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <details>
+        <summary>{{ sufficiency.details_label }}</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ sufficiency.columns.n_samples }}</th>
+              <th>{{ sufficiency.columns.mean_jaccard }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in sufficiency.rows %}
+            <tr>
+              <td>{{ row.n_samples }}</td>
+              <td>{{ row.mean_jaccard }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
       {% else %}
       <p>{{ sufficiency.unavailable }}</p>
       {% endif %}
@@ -240,22 +301,26 @@
 
     <section id="parameters">
       <h2>{{ parameters.heading }}</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>{{ parameters.param_header }}</th>
-            <th>{{ parameters.value_header }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for key, val in parameters.rows %}
-          <tr>
-            <th>{{ key }}</th>
-            <td class="mono">{{ val }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <p class="lead">{{ parameters.lead }}</p>
+      <details>
+        <summary>{{ parameters.details_label }}</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ parameters.param_header }}</th>
+              <th>{{ parameters.value_header }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for key, val in parameters.rows %}
+            <tr>
+              <th>{{ key }}</th>
+              <td class="mono">{{ val }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
       <table>
         <thead>
           <tr>
@@ -276,5 +341,10 @@
       </table>
     </section>
   </main>
+
+  <footer class="page-footer">
+    <p>{{ footer.generated }}</p>
+    <p>{{ footer.cite }}</p>
+  </footer>
 </body>
 </html>

@@ -71,7 +71,7 @@ New files with no 1.x counterpart:
 
 ## Behaviour changes
 
-- The k-mer count threshold is refined by default (`--cut multilevel`) on large collections; results on small collections such as the article's variant sets do not change. Use `--cut classical` for the 1.x single cut.
+- The k-mer count threshold is the 1.x single cut by default (`--cut classical`). `--cut multilevel` raises it on large collections; see [threshold.tsv](outputs/threshold-tsv.md).
 - An existing output folder is refused unless `--force` is given; files are overwritten, never appended.
 - Sample and class names keep inner dots (`B.1.1.7.fasta` gives `B.1.1.7`). `.fa`, `.fna`, and `.fas` files are discovered in directories.
 - A FASTA file passed as `--spath` treats records as samples (`virus` preset, stranded k-mers); a directory treats files as samples (`assembly` preset, canonical k-mers). See [Which command](which-command.md) and the [SARS-CoV-2 tutorial](tutorials/virus.md).

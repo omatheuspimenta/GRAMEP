@@ -1,8 +1,11 @@
 [page]
-title = "GRAMEP report"
+title = "GRAMEP report: {class_name}"
 
 [header]
 tool = "GRAMEP"
+eyebrow = "GRAMEP mutation report"
+tagline = "Genome vaRiation Analysis from the Maximum Entropy Principle"
+logo_alt = "GRAMEP logo"
 version_label = "Version"
 date_label = "Date"
 command_label = "Command"
@@ -26,9 +29,24 @@ auto = "automatically selected"
 
 [summary]
 heading = "Summary"
-intro = "Run counts for class {class_name}."
 metric_header = "Metric"
 value_header = "Value"
+details_label = "All run counts"
+sentence = "GRAMEP compared {n_samples} samples of class {class_name} with the reference and found {n_events} mutations: {n_snp} SNPs, {n_ins} insertions and {n_del} deletions."
+protein_sentence = "{n_nonsyn} of them change a protein, in {n_genes} genes, and {n_syn} are synonymous."
+hotspot_none = "No hotspot region was found."
+hotspot_one = "Mutations cluster in one hotspot region (see Hotspots)."
+hotspot_many = "Mutations cluster in {n_islands} hotspot regions (see Hotspots)."
+
+[tiles]
+samples = "Samples"
+mutations = "Mutations"
+mutations_note = "{n_snp} SNP, {n_ins} INS, {n_del} DEL"
+protein = "Protein changes"
+protein_note = "in {n_genes} genes"
+hotspots = "Hotspots"
+k = "k\u2011mer length"
+exclusive = "Exclusive k\u2011mers"
 
 [summary.fields]
 "counts.n_samples" = "Samples"
@@ -36,6 +54,7 @@ value_header = "Value"
 "counts.threshold" = "Entropy threshold"
 "counts.n_informative" = "Informative k-mers"
 "counts.n_exclusive" = "Exclusive k-mers"
+"counts.n_rescued" = "K-mers kept despite ambiguous bases"
 "counts.n_events" = "Mutation events"
 "counts.n_signals" = "Placed structural signals"
 "counts.n_unplaced" = "Unplaced structural signals"
@@ -43,60 +62,77 @@ value_header = "Value"
 
 [kmers]
 heading = "K-mer selection"
+lead = "GRAMEP cuts every sequence into k-mers (short words of length k) and keeps those that occur in enough samples to be informative. The cut-off comes from the maximum-entropy principle: the curve shows the entropy for each candidate threshold and the dashed line marks the one chosen."
 k_fixed = "The k-mer length was {value} ({mode})."
 k_auto = "The k-mer length was {value} ({mode}; {reason})."
 threshold = "The threshold was {threshold}, giving {n_informative} informative k-mers ({n_exclusive} exclusive and {n_shared_informative} shared with the reference)."
-plot_caption = "Cumulative entropy curve and selected threshold."
+rescued = "Another {n_rescued} k-mers below the threshold were kept because they reach it among the samples with no ambiguous base (such as N) at their position; at most {max_ambiguous_samples} samples had an ambiguous base in one k-mer window."
+plot_caption = "Entropy for each candidate threshold. The dashed line marks the selected threshold; the shaded area holds the k-mers that were kept."
 plot_unavailable = "The threshold plot is not available."
 
 [mutations]
 heading = "Mutations"
+lead = "Each needle is one mutation. Its height is the share of samples that carry it and its label names the change: the protein change when an annotation was given (for example S:N501Y), otherwise the nucleotide change (for example C241T or del11288-11296). Grey labels are synonymous changes. In the interactive chart, point at a needle to see its details."
 counts = "Calling reported {n_events} mutation events, {n_signals} placed structural signals, and {n_unplaced} unplaced signals."
-lollipop_caption = "Mutation positions and sample fractions."
+lollipop_caption = "Needle height is the share of samples carrying the mutation. Labels give the protein change, or the nucleotide change outside coding regions. Boxes under the axis are genes from the annotation; blue boxes contain at least one mutation."
 lollipop_omitted = "More than 300 mutations were called; the lollipop chart is omitted and the density map is shown below."
 plot_unavailable = "The mutation plot is not available."
 table_unavailable = "The mutations table is not available."
 none = "No mutations were called."
-showing = "Showing {shown} of {total} mutations."
+showing = "Showing {shown} of {total} mutations; mutations.tsv in the output folder lists all of them."
 
 [mutations.columns]
-pos = "Position"
-ref = "Reference"
-alt = "Alternate"
-type = "Type"
-fraction = "Fraction"
+nucleotide = "Nucleotide change"
+protein = "Protein change"
 gene = "Gene"
+product = "Product"
+type = "Type"
+contig = "Contig"
+position = "Position"
+samples = "Samples carrying"
 
 [distribution]
 heading = "Genome distribution"
-density_caption = "Mutation density and hotspot intervals along contigs."
-rainfall_caption = "Distance between consecutive mutations along contigs."
-samples_caption = "Mutation counts per sample and genome window."
+lead = "Where the mutations fall along the reference. In the density map and the heatmap, darker blue means more mutations in that stretch and grey means none. The rainfall plot shows the distance from each mutation to the previous one; points low on the plot are clustered mutations."
+density_caption = "Mutation density along each contig. Darker windows hold more mutations; the black bars above the track mark hotspots (thicker for high confidence)."
+rainfall_caption = "Distance from each mutation to the previous one on the same contig, on a log scale. Points near the bottom are mutations close together."
+samples_caption = "Mutations per sample in each genome window. Each row is one sample; grey means no mutation in that window."
 density_unavailable = "The density map plot is not available."
 rainfall_unavailable = "The rainfall plot is not available."
 samples_unavailable = "The sample heatmap plot is not available."
 
 [hotspots]
 heading = "Hotspots"
+lead = "A hotspot is a run of adjacent windows with more mutations than the background rate of the genome predicts (Poisson test, adjusted q at most 0.05). It is marked high confidence when it also passes the negative binomial test, which allows for an uneven mutation rate along the genome; otherwise it is marked possible."
 summary = "Density used {window}-bp windows ({n_windows} total, {n_masked} masked) under the {model} model."
 nb_fallback = "The negative binomial fit fell back to the Poisson model."
 unavailable = "Hotspot results are not available."
 none = "No hotspot islands were found."
 
 [hotspots.columns]
-contig = "Contig"
-start0 = "Start"
-end0 = "End"
-n_sites = "Sites"
-fold = "Fold"
+location = "Location"
+length = "Length (bp)"
+n_sites = "Mutations"
+fold = "Enrichment"
 q_poisson = "Poisson q"
 q_nb = "NB q"
 confidence = "Confidence"
+genes = "Genes"
+
+[hotspots.confidence_words]
+high_confidence = "High"
+possible = "Possible"
 
 [sufficiency]
 heading = "Sample sufficiency"
+lead = "To check whether there are enough samples, GRAMEP repeats the k-mer selection on random subsets of the samples and compares the exclusive k-mers with those of the full set (Jaccard similarity, where 1 means identical). A curve that levels off near 1 means that more samples would change little."
 pool = "Subsampling used a pool of {pool} samples with scale factor {scale}."
 unavailable = "Sample sufficiency results are not available."
+plot_caption = "Jaccard similarity between the exclusive k-mers of random subsets and those of all samples. Grey dots are single subsets; the blue line is their mean."
+plot_unavailable = "The sample sufficiency plot is not available."
+reached = "The mean similarity reaches 0.95 with {n} samples."
+not_reached = "The mean similarity stays below 0.95 even with {n} samples, so more samples may still change the exclusive k-mers."
+details_label = "Show the values"
 
 [sufficiency.columns]
 n_samples = "Samples"
@@ -114,6 +150,8 @@ paragraph = "Variant calling used k-mer length {k} with {strand} counting and k-
 
 [parameters]
 heading = "Parameters and inputs"
+lead = "Settings of this run and the SHA-256 checksum of every input file, so the run can be repeated and its inputs verified."
+details_label = "Show all parameters"
 param_header = "Parameter"
 value_header = "Value"
 input_header = "Input"
@@ -122,3 +160,12 @@ sha_header = "SHA-256"
 reference_label = "Reference"
 sample_label = "Sample"
 annotation_label = "Annotation"
+
+[footer]
+generated = "Generated by GRAMEP {version} on {date}."
+cite = "If you use these results, please cite: {citation}"
+
+[interactive]
+mutation_hover = "<b>%{customdata[0]}</b><br>%{customdata[1]}<br>%{customdata[2]}<br>%{customdata[3]} of %{customdata[4]} samples (%{y:.1f}%)<extra></extra>"
+gene_hover = "<b>%{customdata[0]}</b><br>%{customdata[1]:,}-%{customdata[2]:,} bp<extra></extra>"
+density_hover = "%{customdata[0]}:%{customdata[1]:,}-%{customdata[2]:,}<br>%{customdata[3]:.2f} sites per kb<extra></extra>"

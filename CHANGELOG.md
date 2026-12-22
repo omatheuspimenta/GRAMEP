@@ -44,7 +44,7 @@
 - Added `include_ids` support to `exclusive_kmers` (T8.2).
 - Added the `syn_classes` test fixture and `gramep.evaluate` for cross-validation without data leakage (T8.3).
 - `classify` writes a skops model directory (`model/kmers.txt`, `model.skops`, `metadata.json`) and `evaluation.tsv` from cross-validation with k-mer selection inside each fold (T8.4).
-- `predict --model` reads the model directory and writes `predictions.tsv`, with `unassigned` below probability 0.5 and a warning for samples seen in training (T8.5).
+- `predict --model` reads the model directory and writes `predictions.tsv`, with the most probable class of every sample, its probability, a `confidence` column (margin over the second class) and a warning for samples seen in training (T8.5).
 - Removed the 1.x caller, classifier and Python modules, and the `pandas`, `gffpandas`, `joblib`, `joblib-progress` and `seaborn` dependencies (T8.6).
 - Added reference uniqueness analysis and `choose_k` (T9.1, T9.2).
 - Added `auto_k` to count informative runs on a subsample and wired `--word auto` (T9.3).
@@ -54,7 +54,7 @@
 - Wired the stability diagnostic into `get-only-kmers` and `get-mutations` (T9.5).
 - The low-confidence warning judges the largest subsample size of at most half the class (T9.5).
 - Removed the `grid-search` command (T9.6).
-- Multilevel maximum-entropy threshold, the new default (`--cut multilevel`); `--cut classical` keeps the 1.x single cut (T9.7).
+- Multilevel maximum-entropy threshold (`--cut multilevel`); the default stays the 1.x single cut (`--cut classical`) (T9.7).
 - A sample carries an event only when one of its exclusive k-mers covers it; `n_kmers` counts those k-mers (T6.10).
 - Added density windows and callable base counts (T10.1).
 - Added Poisson and negative-binomial hotspot detection (T10.2).
@@ -70,3 +70,8 @@
 - Dropped `biopython` and declared `numpy` and `scipy` as dependencies (T11.3).
 - Configured `abi3` wheel builds for four Linux targets (T11.4).
 - Added 2.0 documentation, virus, bacterium, and multi-contig tutorials, and output file reference pages (T11.5).
+- mutations.tsv has a new last column `aa_change` with the protein change of each event inside an annotated CDS (for example `S:N501Y`, `S:H69_V70del`); empty without `--apath`.
+- The `gene` column of mutations.tsv no longer shows feature IDs: it uses the `gene` attribute, the parent gene, `Name` or `locus_tag`, and is empty otherwise; whole-sequence features such as `region` are no longer used for annotation.
+- Requires scikit-learn 1.10.0 or later; models trained with an older scikit-learn must be trained again with `classify`.
+- per_sample.tsv has a new last column `support` (`kmer`, `alignment`, `none`). A sample that shows a called event in the alignment of any of its runs (also runs without an exclusive k-mer) now counts as a carrier even without an exclusive k-mer of its own covering it (`n_samples`, VCF `AC`); differences covered by an exclusive k-mer in no sample are listed in per_sample.tsv with `support` `none` and are not called.
+- `get-only-kmers` and `get-mutations` treat ambiguous bases as missing data: a k-mer below the threshold is also used when it reaches the threshold among the samples with no ambiguous base in its reference window (`exclusive_callable` in kmers.tsv, `n_rescued` and `max_ambiguous_samples` in run.json). stability.tsv applies the same rule in each replicate. The threshold itself is unchanged.

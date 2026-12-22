@@ -18,7 +18,7 @@ pub struct Feature {
     pub start: u64,
     /// 1-based inclusive end coordinate (column 5).
     pub end: u64,
-    /// Gene label (`gene`, else `Name`, else `ID`, else empty).
+    /// Gene label (`gene`, else ancestor gene, else `Name`, else `locus_tag`, else empty).
     pub gene: String,
     /// Product description (`product`, else empty).
     pub product: String,
@@ -73,14 +73,25 @@ fn decode_value(raw: &str) -> String {
     decoded.replace(['\t', '\n', '\r'], " ")
 }
 
-fn parse_attributes(raw: &str) -> (String, String) {
+#[derive(Default)]
+struct Attrs {
+    id: Option<String>,
+    parent: Option<String>,
+    gene: Option<String>,
+    name: Option<String>,
+    locus_tag: Option<String>,
+    product: Option<String>,
+}
+
+fn non_empty(val: &Option<String>) -> Option<&str> {
+    val.as_deref().filter(|s| !s.is_empty())
+}
+
+fn parse_attributes(raw: &str) -> Attrs {
+    let mut attrs = Attrs::default();
     if raw == "." {
-        return (String::new(), String::new());
+        return attrs;
     }
-    let mut gene: Option<String> = None;
-    let mut name: Option<String> = None;
-    let mut id: Option<String> = None;
-    let mut product: Option<String> = None;
     for item in raw.split(';') {
         let item = item.trim();
         if item.is_empty() {
@@ -90,19 +101,71 @@ fn parse_attributes(raw: &str) -> (String, String) {
             continue;
         };
         match key {
-            "gene" if gene.is_none() => gene = Some(decode_value(val)),
-            "Name" if name.is_none() => name = Some(decode_value(val)),
-            "ID" if id.is_none() => id = Some(decode_value(val)),
-            "product" if product.is_none() => product = Some(decode_value(val)),
+            "ID" if attrs.id.is_none() => attrs.id = Some(decode_value(val)),
+            "Parent" if attrs.parent.is_none() => {
+                let first = val.split_once(',').map_or(val, |(head, _)| head);
+                attrs.parent = Some(decode_value(first));
+            }
+            "gene" if attrs.gene.is_none() => attrs.gene = Some(decode_value(val)),
+            "Name" if attrs.name.is_none() => attrs.name = Some(decode_value(val)),
+            "locus_tag" if attrs.locus_tag.is_none() => attrs.locus_tag = Some(decode_value(val)),
+            "product" if attrs.product.is_none() => attrs.product = Some(decode_value(val)),
             _ => {}
         }
     }
-    let chosen_gene = gene.or(name).or(id).unwrap_or_default();
-    let chosen_product = product.unwrap_or_default();
-    (chosen_gene, chosen_product)
+    attrs
 }
 
-fn parse_line(line: &str, path: &Path, line_no: usize) -> Result<Feature, GramepError> {
+fn is_gene_kind(kind: &str) -> bool {
+    matches!(kind, "gene" | "pseudogene" | "ncRNA_gene")
+}
+
+fn ancestor_label(attrs: &Attrs) -> Option<&str> {
+    non_empty(&attrs.gene)
+        .or_else(|| non_empty(&attrs.name))
+        .or_else(|| non_empty(&attrs.locus_tag))
+}
+
+fn find_parent_gene<'a>(
+    start: &'a Attrs,
+    records: &'a [(Feature, Attrs)],
+    by_id: &HashMap<&str, usize>,
+) -> Option<&'a str> {
+    let mut parent = non_empty(&start.parent)?;
+    for _ in 0..16 {
+        let &idx = by_id.get(parent)?;
+        let (feat, attrs) = records.get(idx)?;
+        if is_gene_kind(&feat.kind) {
+            if let Some(label) = ancestor_label(attrs) {
+                return Some(label);
+            }
+        }
+        parent = non_empty(&attrs.parent)?;
+    }
+    None
+}
+
+fn resolve_labels(records: &[(Feature, Attrs)]) -> Vec<String> {
+    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    for (idx, (_, attrs)) in records.iter().enumerate() {
+        if let Some(id) = non_empty(&attrs.id) {
+            by_id.entry(id).or_insert(idx);
+        }
+    }
+    records
+        .iter()
+        .map(|(_, attrs)| {
+            non_empty(&attrs.gene)
+                .or_else(|| find_parent_gene(attrs, records, &by_id))
+                .or_else(|| non_empty(&attrs.name))
+                .or_else(|| non_empty(&attrs.locus_tag))
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect()
+}
+
+fn parse_line(line: &str, path: &Path, line_no: usize) -> Result<(Feature, Attrs), GramepError> {
     let mut fields = line.split('\t');
     let col_err = || invalid_annotation(path, line_no, "expected 9 tab-separated columns");
     let seqid = fields.next().ok_or_else(col_err)?;
@@ -113,7 +176,7 @@ fn parse_line(line: &str, path: &Path, line_no: usize) -> Result<Feature, Gramep
     let _score = fields.next().ok_or_else(col_err)?;
     let _strand = fields.next().ok_or_else(col_err)?;
     let _phase = fields.next().ok_or_else(col_err)?;
-    let attrs = fields.next().ok_or_else(col_err)?;
+    let attrs_raw = fields.next().ok_or_else(col_err)?;
     let Ok(start) = start_raw.parse::<u64>() else {
         return Err(invalid_annotation(path, line_no, "invalid start or end"));
     };
@@ -123,15 +186,17 @@ fn parse_line(line: &str, path: &Path, line_no: usize) -> Result<Feature, Gramep
     if start == 0 || end < start {
         return Err(invalid_annotation(path, line_no, "invalid start or end"));
     }
-    let (gene, product) = parse_attributes(attrs);
-    Ok(Feature {
+    let mut attrs = parse_attributes(attrs_raw);
+    let product = attrs.product.take().unwrap_or_default();
+    let feat = Feature {
         seqid: seqid.to_string(),
         kind: kind.to_string(),
         start,
         end,
-        gene,
+        gene: String::new(),
         product,
-    })
+    };
+    Ok((feat, attrs))
 }
 
 impl Annotation {
@@ -142,7 +207,7 @@ impl Annotation {
 
     /// Parses a GFF3 document; `path` is used only in error messages.
     pub fn parse(text: &str, path: &Path) -> Result<Self, GramepError> {
-        let mut features = Vec::new();
+        let mut records = Vec::new();
         for (idx, raw_line) in text.lines().enumerate() {
             let line_no = idx + 1;
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
@@ -152,8 +217,17 @@ impl Annotation {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            features.push(parse_line(line, path, line_no)?);
+            records.push(parse_line(line, path, line_no)?);
         }
+        let labels = resolve_labels(&records);
+        let features = records
+            .into_iter()
+            .zip(labels)
+            .map(|((mut feat, _), gene)| {
+                feat.gene = gene;
+                feat
+            })
+            .collect();
         Ok(Self { features })
     }
 
@@ -182,6 +256,13 @@ fn feature_rank(kind: &str) -> u8 {
     }
 }
 
+fn is_whole_sequence_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "region" | "chromosome" | "contig" | "supercontig" | "scaffold" | "databank_entry"
+    )
+}
+
 /// For each event in `calls.events`, returns the most specific overlapping feature.
 pub fn annotate<'a>(
     annotation: &'a Annotation,
@@ -196,6 +277,9 @@ pub fn annotate<'a>(
 
     let mut by_seqid: HashMap<&str, Vec<(u64, usize)>> = HashMap::new();
     for (idx, feat) in features.iter().enumerate() {
+        if is_whole_sequence_kind(&feat.kind) {
+            continue;
+        }
         by_seqid
             .entry(feat.seqid.as_str())
             .or_default()
@@ -299,12 +383,14 @@ mod tests {
                     },
                     kind,
                     samples: vec![0],
+                    aligned: Vec::new(),
                     n_kmers: 1,
                 }
             })
             .collect();
         Calls {
             events: called,
+            uncovered: Vec::new(),
             signals: Vec::new(),
             sample_names: vec!["s1".to_string()],
             n_samples: 1,
@@ -428,10 +514,63 @@ c1\tsrc\tgene\t1\t10\t.\t+\t.\tproduct=hello%09world
         assert_eq!(f[0].gene, "z");
         assert_eq!(f[0].product, "a,b;c");
         assert_eq!(f[1].gene, "y");
-        assert_eq!(f[2].gene, "x");
+        assert_eq!(f[2].gene, "");
         assert_eq!(f[3].gene, "");
         assert_eq!(f[4].product, "bad%zz");
         assert_eq!(f[5].product, "hello world");
+    }
+
+    #[test]
+    fn label_from_parent_gene() {
+        let gff = "\
+c1\tsrc\tgene\t1\t100\t.\t+\t.\tID=g1;Name=BRCA1
+c1\tsrc\tmRNA\t1\t100\t.\t+\t.\tID=t1;Parent=g1;Name=BRCA1-201
+c1\tsrc\tCDS\t10\t90\t.\t+\t0\tID=c1;Parent=t1
+c1\tsrc\texon\t1\t100\t.\t+\t.\tParent=t1,t2
+";
+        let ann = Annotation::parse(gff, Path::new("parent.gff3")).unwrap();
+        let labels: Vec<&str> = ann.features().iter().map(|f| f.gene.as_str()).collect();
+        assert_eq!(labels, vec!["BRCA1", "BRCA1", "BRCA1", "BRCA1"]);
+    }
+
+    #[test]
+    fn label_order() {
+        let gff = "\
+c1\tsrc\tgene\t1\t100\t.\t+\t.\tID=g1;Name=PG
+c1\tsrc\tCDS\t1\t100\t.\t+\t0\tID=c1;Parent=g1;gene=OWN;Name=NM;locus_tag=LT
+c1\tsrc\tCDS\t1\t100\t.\t+\t0\tID=c2;Name=NM;locus_tag=LT
+c1\tsrc\tCDS\t1\t100\t.\t+\t0\tID=c3;locus_tag=LT
+c1\tsrc\tCDS\t1\t100\t.\t+\t0\tID=c4
+c1\tsrc\tCDS\t1\t100\t.\t+\t0\tID=a;Parent=b
+c1\tsrc\tCDS\t1\t100\t.\t+\t0\tID=b;Parent=a
+";
+        let ann = Annotation::parse(gff, Path::new("order.gff3")).unwrap();
+        let f = ann.features();
+        assert_eq!(f[0].gene, "PG");
+        assert_eq!(f[1].gene, "OWN");
+        assert_eq!(f[2].gene, "NM");
+        assert_eq!(f[3].gene, "LT");
+        assert_eq!(f[4].gene, "");
+        assert_eq!(f[5].gene, "");
+        assert_eq!(f[6].gene, "");
+    }
+
+    #[test]
+    fn whole_sequence_features_ignored() {
+        let reference = Reference::from_records(vec![("c1".into(), vec![b'A'; 100])]);
+        let calls = calls_with(vec![(0, 49, b"A", b"C")]);
+
+        let region_only = Annotation::from_features(vec![feat("region", 1, 100, "r")]);
+        assert!(annotate(&region_only, &reference, &calls)[0].is_none());
+
+        let with_utr = Annotation::from_features(vec![
+            feat("chromosome", 1, 100, "chr"),
+            feat("five_prime_UTR", 40, 60, ""),
+        ]);
+        assert_eq!(
+            annotate(&with_utr, &reference, &calls)[0].unwrap().kind,
+            "five_prime_UTR"
+        );
     }
 
     #[test]
@@ -449,7 +588,7 @@ this is not valid GFF3 at all
 ";
         let ann = Annotation::parse(gff, Path::new("fast.gff3")).unwrap();
         assert_eq!(ann.features().len(), 1);
-        assert_eq!(ann.features()[0].gene, "g1");
+        assert_eq!(ann.features()[0].gene, "");
     }
 
     #[test]
@@ -503,9 +642,11 @@ this is not valid GFF3 at all
             (0, 28_279, b"G", b"T"),
             (0, 99, b"A", b"G"),
             (0, 21_764, b"ATACATG", b"A"),
+            (0, 240, b"C", b"T"),
+            (0, 28_269, b"TA", b"T"),
         ]);
         let hits = annotate(&ann, &reference, &calls);
-        assert_eq!(hits.len(), 5);
+        assert_eq!(hits.len(), 7);
 
         let h0 = hits[0].unwrap();
         assert_eq!(h0.gene, "ORF1ab");
@@ -524,6 +665,11 @@ this is not valid GFF3 at all
 
         assert_eq!(hits[3].unwrap().kind, "five_prime_UTR");
         assert_eq!(hits[4].unwrap().gene, "S");
+
+        let h5 = hits[5].unwrap();
+        assert_eq!(h5.kind, "five_prime_UTR");
+        assert_eq!(h5.gene, "");
+        assert!(hits[6].is_none());
     }
 
     #[test]

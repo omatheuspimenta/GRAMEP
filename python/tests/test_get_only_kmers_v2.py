@@ -1,5 +1,6 @@
 import csv
 import json
+import random
 import subprocess
 import sys
 from pathlib import Path
@@ -206,3 +207,59 @@ def test_equivalence_with_legacy(variant, tmp_path):
             f'{variant}: only in new={sorted(new - old)}, '
             f'only in old={sorted(old - new)}'
         )
+
+
+def test_callable_rule_rescues_masked_carriers_kmers(tmp_path):
+    rng = random.Random(7)
+    ref = ''.join(rng.choice('ACGT') for _ in range(3000))
+    alt = {'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}
+    carrier = ref[:1499] + alt[ref[1499]] + ref[1500:]
+    masked = carrier[:1492] + 'N' + carrier[1493:1506] + 'N' + carrier[1507:]
+    ref_path = tmp_path / 'ref.fasta'
+    ref_path.write_text(f'>r\n{ref}\n', encoding='utf-8')
+    records = [f'>m{i}\n{masked}\n' for i in range(7)]
+    records += [f'>c{i}\n{carrier}\n' for i in range(3)]
+    cls_path = tmp_path / 'cls.fasta'
+    cls_path.write_text(''.join(records), encoding='utf-8')
+    out_dir = tmp_path / 'out'
+    args = _only_kmers(str(ref_path), str(cls_path), str(out_dir))
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0
+    cls_dir = out_dir / 'cls'
+    run_data = json.loads((cls_dir / 'run.json').read_text(encoding='utf-8'))
+    counts = run_data['counts']
+    assert counts['threshold'] == 10
+    assert counts['n_exclusive'] == 0
+    assert counts['n_rescued'] == 15
+    assert counts['max_ambiguous_samples'] == 7
+    kmers = _read_tsv(cls_dir / 'kmers.tsv')
+    rescued = [r for r in kmers if r['class'] == 'exclusive_callable']
+    assert len(rescued) == 15
+    assert all(r['count'] == '3' for r in rescued)
+    stability = _read_tsv(cls_dir / 'stability.tsv')
+    assert stability[-1]['n_samples'] == '10'
+    assert stability[-1]['n_exclusive'] == '15'
+
+
+def test_callable_rule_reports_zero_without_ambiguity(tmp_path):
+    rng = random.Random(7)
+    ref = ''.join(rng.choice('ACGT') for _ in range(3000))
+    alt = {'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}
+    carrier = ref[:1499] + alt[ref[1499]] + ref[1500:]
+    ref_path = tmp_path / 'ref.fasta'
+    ref_path.write_text(f'>r\n{ref}\n', encoding='utf-8')
+    records = [f'>r{i}\n{ref}\n' for i in range(7)]
+    records += [f'>c{i}\n{carrier}\n' for i in range(3)]
+    cls_path = tmp_path / 'cls.fasta'
+    cls_path.write_text(''.join(records), encoding='utf-8')
+    out_dir = tmp_path / 'out'
+    args = _only_kmers(str(ref_path), str(cls_path), str(out_dir))
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0
+    cls_dir = out_dir / 'cls'
+    run_data = json.loads((cls_dir / 'run.json').read_text(encoding='utf-8'))
+    counts = run_data['counts']
+    assert counts['n_rescued'] == 0
+    assert counts['max_ambiguous_samples'] == 0
+    kmers = _read_tsv(cls_dir / 'kmers.tsv')
+    assert not any(r['class'] == 'exclusive_callable' for r in kmers)

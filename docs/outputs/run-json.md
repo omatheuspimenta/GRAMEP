@@ -12,7 +12,7 @@
 | `seed` | Random seed used for subsampling and stability |
 | `inputs` | Input paths and SHA-256 digests for `reference`, `samples`, and `annotation` |
 | `class` | Class name |
-| `counts` | Object of k-mer, event, and signal counts, including `threshold` (the threshold used), `classical_threshold` and `threshold_levels` (see [threshold.tsv](threshold-tsv.md)) and `n_uncovered_events` (differences found next to an exclusive k-mer but not covered by one, not reported) |
+| `counts` | Object of k-mer, event, and signal counts, including `threshold` (the threshold used), `classical_threshold` and `threshold_levels` (see [threshold.tsv](threshold-tsv.md)) and `n_uncovered_events` (sample and difference pairs found next to an exclusive k-mer but not covered by an exclusive k-mer of that sample; see the `support` column of per_sample.tsv), `n_rescued` and `max_ambiguous_samples` (with `--frequency prevalence` and `--ambiguous skip-kmer`: k-mers made exclusive by the callable-sample rule, see [kmers.tsv](kmers-tsv.md), and the largest number of samples with an ambiguous base in one reference window) |
 | `stability` | Object with `pool` size and `scale` factor |
 | `warnings` | List of warning strings (including `low confidence: ...` when triggered) |
 | `started` | UTC start timestamp (`YYYY-MM-DDTHH:MM:SSZ`) |
@@ -25,7 +25,7 @@
 
 ```json
 {
-  "version": "1.3.0",
+  "version": "2.0.0",
   "command": "get-mutations",
   "class": "variant",
   "preset": "virus",

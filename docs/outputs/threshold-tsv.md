@@ -6,9 +6,10 @@
 
 - The classical threshold is the single maximum-entropy cut of the count distribution (GRAMEP 1.x).
 - On large collections this cut falls very low (AY.3, 14 237 genomes: 8 samples), so thousands of rare variants count as exclusive.
-- With `--cut multilevel` (default), when the classical cut keeps k-mers present in at most half the samples, GRAMEP partitions the count distribution into more maximum-entropy levels, one level at a time, and raises the threshold to the top cut while that cut stays at or below half the samples (AY.3: 129, 6 levels).
-- The threshold is never lower than the classical one, and no k-mer present in more than half the samples is dropped. When the classical cut is already above half the samples (as in the article's variant sets of about 50 genomes), it is kept.
-- Only prevalence counts are refined; with `--frequency total` the classical cut is used. `--cut classical` always uses it.
+- With `--cut classical` (default), the classical threshold is used.
+- With `--cut multilevel`, when the classical cut keeps k-mers present in at most half the samples, GRAMEP partitions the count distribution into more maximum-entropy levels, one level at a time, and raises the threshold to the top cut while that cut stays at or below half the samples (AY.3: 129, 6 levels). The threshold is never lower than the classical one, and no k-mer present in more than half the samples is dropped. When the classical cut is already above half the samples (as in the article's variant sets of about 50 genomes), it is kept.
+- When to use `multilevel`: on large, homogeneous collections when only frequent variants matter. On 20 SARS-CoV-2 lineages it reported the same variants at frequency 1 % or more, far fewer rare variants, and ran about 16 % faster. On diverse populations (for example DENV or HBV collections) it can raise the threshold above the prevalence of real variants and miss them.
+- Only prevalence counts are refined; with `--frequency total` the classical cut is always used.
 - `run.json` reports `threshold`, `classical_threshold` and `threshold_levels`; the `selected` column marks count values at or above `threshold`.
 
 | Column | Meaning |

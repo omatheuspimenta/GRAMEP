@@ -9,12 +9,7 @@ from typer import Context, Exit, Option, Typer, echo
 from typing_extensions import Annotated
 
 from gramep import __version__
-from gramep.classification import (
-    MODEL_DIR,
-    PREDICTIONS_FILE,
-    UNASSIGNED,
-    discover_classes,
-)
+from gramep.classification import MODEL_DIR, PREDICTIONS_FILE, discover_classes
 from gramep.classification import predict as _predict_classes
 from gramep.classification import prediction_warnings
 from gramep.classification import train as _train
@@ -243,10 +238,11 @@ def get_mutations(
         Option(
             '--cut',
             help=(
-                'Threshold method: multilevel (raise the maximum-entropy cut '
-                'on large collections, never above half the samples) or '
-                'classical (single cut, as in GRAMEP 1.x). Prevalence counts '
-                'only. Default: multilevel.'
+                'Threshold method: classical (single maximum-entropy cut, as '
+                'in GRAMEP 1.x) or multilevel (raise the cut on large '
+                'collections, never above half the samples; fewer rare '
+                'variants on large homogeneous collections). Prevalence '
+                'counts only. Default: classical.'
             ),
         ),
     ] = None,
@@ -474,10 +470,11 @@ def get_only_kmers(
         Option(
             '--cut',
             help=(
-                'Threshold method: multilevel (raise the maximum-entropy cut '
-                'on large collections, never above half the samples) or '
-                'classical (single cut, as in GRAMEP 1.x). Prevalence counts '
-                'only. Default: multilevel.'
+                'Threshold method: classical (single maximum-entropy cut, as '
+                'in GRAMEP 1.x) or multilevel (raise the cut on large '
+                'collections, never above half the samples; fewer rare '
+                'variants on large homogeneous collections). Prevalence '
+                'counts only. Default: classical.'
             ),
         ),
     ] = None,
@@ -822,14 +819,8 @@ def predict(
     result = _predict_classes(model, predict_seq_path, save_path)
     for w in prediction_warnings(result):
         echo(f'Warning: {w}', err=True)
-    assigned = sum(
-        1 for p in result.predictions if p.predicted_class != UNASSIGNED
-    )
-    unassigned = len(result.predictions) - assigned
     echo('Summary')
     echo(f'  {"Samples":<12} {len(result.predictions)}')
-    echo(f'  {"Assigned":<12} {assigned}')
-    echo(f'  {"Unassigned":<12} {unassigned}')
     echo(f'  {"Output":<12} {result.output}')
     message.info_done()
 

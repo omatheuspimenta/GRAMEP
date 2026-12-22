@@ -125,14 +125,20 @@ def test_predict(tmp_path):
     assert tsv_path.is_file()
     with tsv_path.open(encoding='utf-8', newline='') as f:
         rows = list(csv.reader(f, delimiter='\t'))
-    assert rows[0] == ['sample', 'predicted_class', 'probability']
+    assert rows[0] == [
+        'sample',
+        'predicted_class',
+        'probability',
+        'confidence',
+    ]
     assert len(rows[1:]) == 20
     assert all(row[1] == 'Y' for row in rows[1:])
     assert (
         'Warning: 20 of 20 predicted samples were seen in training'
         in result.output
     )
-    assert 'Assigned     20' in result.output
+    assert 'Samples      20' in result.output
+    assert 'ssigned' not in result.output
 
 
 def test_predict_refuses_existing(tmp_path):

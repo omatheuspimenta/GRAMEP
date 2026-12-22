@@ -25,7 +25,7 @@ Main options:
 - `--preset`: Parameter preset (`virus` or `assembly`). Defaults to `virus` for a file and `assembly` for a directory.
 - `--stranded` / `--canonical`: Count k-mers on the input strand only or merge reverse complements.
 - `--frequency`: Count per k-mer (`prevalence` or `total`).
-- `--cut`: Threshold method, `multilevel` (default) or `classical` (GRAMEP 1.x single cut). See [threshold.tsv](outputs/threshold-tsv.md).
+- `--cut`: Threshold method, `classical` (default, the GRAMEP 1.x single cut) or `multilevel`. See [threshold.tsv](outputs/threshold-tsv.md).
 - `--ambiguous`: Handling of ambiguous bases (`skip-kmer` or `drop-sequence`).
 - `--threads`: Number of worker threads.
 - `--memory`: Memory budget (for example `512M` or `4G`) before spilling counts to disk.
@@ -79,7 +79,7 @@ Main options:
 
 ## `predict`
 
-Classifies sequences in a FASTA file using a trained model directory and writes [`predictions.tsv`](outputs/predictions-tsv.md) under `<save-path>/`. Samples whose highest class probability is below `0.5` are labelled `unassigned`, and a warning is printed if any predicted samples are identical to training samples.
+Classifies sequences in a FASTA file using a trained model directory and writes [`predictions.tsv`](outputs/predictions-tsv.md) under `<save-path>/`. Every sample gets its most probable class, with its `probability` and a `confidence` column (the margin over the second most probable class), and a warning is printed if any predicted samples are identical to training samples.
 
 Main options:
 

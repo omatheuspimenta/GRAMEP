@@ -37,6 +37,7 @@ OUTPUT_COLUMNS: dict[str, list[str]] = {
         'gene',
         'feature_type',
         'product',
+        'aa_change',
     ],
     'mutations-bed.md': ['contig', 'start0', 'end0', 'name'],
     'per-sample-tsv.md': ['sample', 'contig', 'pos', 'ref', 'alt', 'type'],

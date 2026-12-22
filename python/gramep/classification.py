@@ -24,8 +24,6 @@ from gramep.features import count_matrix
 from gramep.model_io import MODEL_FORMAT, read_model_dir, write_model_dir
 from gramep.naming import class_name, discover_sequence_files
 
-MIN_PROBABILITY = 0.5
-UNASSIGNED = 'unassigned'
 EVALUATION_FILE = 'evaluation.tsv'
 PREDICTIONS_FILE = 'predictions.tsv'
 MODEL_DIR = 'model'
@@ -45,11 +43,12 @@ class TrainResult:
 
 @dataclass(frozen=True)
 class Prediction:
-    """Predicted class and probability for a single sample."""
+    """Predicted class, probability and confidence for a single sample."""
 
     sample: str
     predicted_class: str
     probability: float
+    confidence: float
 
 
 @dataclass(frozen=True)
@@ -237,6 +236,22 @@ def train(
     )
 
 
+def _top_class(row: np.ndarray) -> tuple[int, float, float]:
+    """Return the index, probability and margin of the most probable class.
+
+    The margin is the highest probability minus the second highest one (the
+    highest itself when there is a single class). Ties go to the first class.
+    """
+    index = int(np.argmax(row))
+    probability = float(row[index])
+    others = np.delete(row, index)
+    if others.size == 0:
+        margin = probability
+    else:
+        margin = probability - float(others.max())
+    return index, probability, margin
+
+
 def predict(
     model_dir: str, predict_seq_path: str, save_path: str
 ) -> PredictResult:
@@ -254,10 +269,10 @@ def predict(
 
     predictions: list[Prediction] = []
     for i, sid in enumerate(fm.sample_ids):
-        j = int(np.argmax(proba[i]))
-        p = float(proba[i, j])
-        pred_cls = class_labels[j] if p >= MIN_PROBABILITY else UNASSIGNED
-        predictions.append(Prediction(sid, pred_cls, p))
+        index, probability, confidence = _top_class(proba[i])
+        predictions.append(
+            Prediction(sid, class_labels[index], probability, confidence)
+        )
 
     training = {s['sha1'] for s in bundle.metadata['training_samples']}
     digest_of = {
@@ -269,10 +284,11 @@ def predict(
     out_dir = Path(save_path)
     out_dir.mkdir(parents=True, exist_ok=True)
     output_path = out_dir / PREDICTIONS_FILE
-    lines = ['sample\tpredicted_class\tprobability']
+    lines = ['sample\tpredicted_class\tprobability\tconfidence']
     for pred in predictions:
         lines.append(
-            f'{pred.sample}\t{pred.predicted_class}\t{pred.probability:.6f}'
+            f'{pred.sample}\t{pred.predicted_class}\t'
+            f'{pred.probability:.6f}\t{pred.confidence:.6f}'
         )
     with output_path.open('w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')

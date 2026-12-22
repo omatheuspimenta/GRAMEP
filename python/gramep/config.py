@@ -85,7 +85,7 @@ def run_config(
         'step': step,
         'strand': strand,
         'frequency': frequency if frequency is not None else 'prevalence',
-        'cut': cut if cut is not None else 'multilevel',
+        'cut': cut if cut is not None else 'classical',
         'ambiguous': ambiguous if ambiguous is not None else 'skip-kmer',
         'layout': layout,
         'threads': threads,
@@ -130,7 +130,7 @@ def execute_configparser(objective: str, config_file: str):
             annotation_path = config_parser.get(
                 'mutations', 'annotation_path', fallback=''
             )
-            cut = config_parser.get('mutations', 'cut', fallback='multilevel')
+            cut = config_parser.get('mutations', 'cut', fallback='classical')
             if cut not in ('multilevel', 'classical'):
                 raise ValueError(
                     f"Invalid cut '{cut}' in section [mutations]; "

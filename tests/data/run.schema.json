@@ -100,7 +100,9 @@
         "n_events": { "type": "integer", "minimum": 0 },
         "n_signals": { "type": "integer", "minimum": 0 },
         "n_unplaced": { "type": "integer", "minimum": 0 },
-        "n_uncovered_events": { "type": "integer", "minimum": 0 }
+        "n_uncovered_events": { "type": "integer", "minimum": 0 },
+        "n_rescued": { "type": "integer", "minimum": 0 },
+        "max_ambiguous_samples": { "type": "integer", "minimum": 0 }
       }
     },
     "stability": {

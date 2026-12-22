@@ -12,6 +12,7 @@ Contents:
 from json import dumps
 from pathlib import Path
 
+from gramep.aa_change import add_aa_column
 from gramep.analysis import mutation_intersections
 from gramep.messages import Messages
 from gramep.naming import class_name
@@ -82,7 +83,8 @@ def call_mutations_v2(
         if close is not None:
             close()
     class_dir = Path(save_path) / class_name(sequence_path)
-    plot_class(class_dir)
+    add_aa_column(class_dir, reference_path, annotation_path)
+    plot_class(class_dir, annotation_path)
     build_report(class_dir, interactive=interactive)
     message.info_founded_exclusive_kmers(result['n_exclusive'])
     message.info_done()

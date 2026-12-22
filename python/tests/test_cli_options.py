@@ -229,19 +229,8 @@ def test_resolve_word():
         resolve_word('assembly', None)
 
 
-def test_cut_default_multilevel(tmp_path):
+def test_cut_default_classical(tmp_path):
     res = runner.invoke(app, _only_kmers(str(tmp_path)))
-    assert res.exit_code == 0, res.output
-    run = json.loads(
-        (tmp_path / 'variant' / 'run.json').read_text(encoding='utf-8')
-    )
-    assert run['parameters']['cut'] == 'multilevel'
-    assert run['counts']['threshold_levels'] >= 1
-    assert run['counts']['threshold'] >= run['counts']['classical_threshold']
-
-
-def test_cut_classical(tmp_path):
-    res = runner.invoke(app, _only_kmers(str(tmp_path), '--cut', 'classical'))
     assert res.exit_code == 0, res.output
     run = json.loads(
         (tmp_path / 'variant' / 'run.json').read_text(encoding='utf-8')
@@ -249,6 +238,17 @@ def test_cut_classical(tmp_path):
     assert run['parameters']['cut'] == 'classical'
     assert run['counts']['threshold_levels'] == 1
     assert run['counts']['threshold'] == run['counts']['classical_threshold']
+
+
+def test_cut_multilevel(tmp_path):
+    res = runner.invoke(app, _only_kmers(str(tmp_path), '--cut', 'multilevel'))
+    assert res.exit_code == 0, res.output
+    run = json.loads(
+        (tmp_path / 'variant' / 'run.json').read_text(encoding='utf-8')
+    )
+    assert run['parameters']['cut'] == 'multilevel'
+    assert run['counts']['threshold_levels'] >= 1
+    assert run['counts']['threshold'] >= run['counts']['classical_threshold']
 
 
 def test_cut_invalid(tmp_path):

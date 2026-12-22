@@ -1,3 +1,5 @@
+import json
+import random
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -37,8 +39,8 @@ def test_syn_snp_mutations(tmp_path):
     )
     assert result.exit_code == 0
     assert _rows(tmp_path / 'variant' / 'mutations.tsv') == [
-        'syn_ref\t3050\tA\tC\tSNP\t20\t20\t1.000000\t15\t\t\t',
-        'syn_ref\t3100\tC\tG\tSNP\t18\t20\t0.900000\t15\t\t\t',
+        'syn_ref\t3050\tA\tC\tSNP\t20\t20\t1.000000\t15\t\t\t\t',
+        'syn_ref\t3100\tC\tG\tSNP\t18\t20\t0.900000\t15\t\t\t\t',
     ]
     assert len(_rows(tmp_path / 'variant' / 'per_sample.tsv')) == 38
     assert _rows(tmp_path / 'variant' / 'structural_signals.tsv') == []
@@ -71,8 +73,8 @@ def test_syn_multi_mutations(tmp_path):
     )
     assert result.exit_code == 0
     assert _rows(tmp_path / 'samples' / 'mutations.tsv') == [
-        'chrC\t850\tA\tC\tSNP\t20\t20\t1.000000\t15\t\t\t',
-        'chrC\t900\tC\tG\tSNP\t18\t20\t0.900000\t15\t\t\t',
+        'chrC\t850\tA\tC\tSNP\t20\t20\t1.000000\t15\t\t\t\t',
+        'chrC\t900\tC\tG\tSNP\t18\t20\t0.900000\t15\t\t\t\t',
     ]
     assert 'Preset: assembly' in result.output
 
@@ -92,8 +94,8 @@ def test_syn_indel_mutations(tmp_path):
     )
     assert result.exit_code == 0
     assert _rows(tmp_path / 'variant' / 'mutations.tsv') == [
-        'syn_ref\t999\tCACG\tC\tDEL\t20\t20\t1.000000\t13\t\t\t',
-        'syn_ref\t2000\tA\tAACG\tINS\t20\t20\t1.000000\t17\t\t\t',
+        'syn_ref\t999\tCACG\tC\tDEL\t20\t20\t1.000000\t13\t\t\t\t',
+        'syn_ref\t2000\tA\tAACG\tINS\t20\t20\t1.000000\t17\t\t\t\t',
     ]
 
 
@@ -172,8 +174,11 @@ def test_annotation_columns(tmp_path):
     )
     assert result.exit_code == 0
     assert _rows(tmp_path / 'variant' / 'mutations.tsv') == [
-        'syn_ref\t3050\tA\tC\tSNP\t20\t20\t1.000000\t15\tgeneA\tgene\t',
-        'syn_ref\t3100\tC\tG\tSNP\t18\t20\t0.900000\t15\tcdsB\tCDS\tprotein B',
+        'syn_ref\t3050\tA\tC\tSNP\t20\t20\t1.000000\t15\tgeneA\tgene\t\t',
+        (
+            'syn_ref\t3100\tC\tG\tSNP\t18\t20\t0.900000\t15\t'
+            'cdsB\tCDS\tprotein B\tcdsB:S4*'
+        ),
     ]
 
 
@@ -217,3 +222,56 @@ def test_missing_annotation(tmp_path):
         str(tmp_path),
     )
     assert result.exit_code == 2
+
+
+def test_callable_rule_rescues_masked_carriers(tmp_path):
+    rng = random.Random(7)
+    ref = ''.join(rng.choice('ACGT') for _ in range(3000))
+    alt = {'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}
+    carrier = ref[:1499] + alt[ref[1499]] + ref[1500:]
+    masked = carrier[:1492] + 'N' + carrier[1493:1506] + 'N' + carrier[1507:]
+    ref_path = tmp_path / 'ref.fasta'
+    ref_path.write_text(f'>r\n{ref}\n', encoding='utf-8')
+    records = [f'>m{i}\n{masked}\n' for i in range(7)]
+    records += [f'>c{i}\n{carrier}\n' for i in range(3)]
+    cls_path = tmp_path / 'cls.fasta'
+    cls_path.write_text(''.join(records), encoding='utf-8')
+    out_dir = tmp_path / 'out'
+    result = _run(
+        '--rpath',
+        str(ref_path),
+        '--spath',
+        str(cls_path),
+        '--save-path',
+        str(out_dir),
+        '-w',
+        '15',
+        '-s',
+        '1',
+    )
+    assert result.exit_code == 0
+    cls_dir = out_dir / 'cls'
+    run_data = json.loads((cls_dir / 'run.json').read_text(encoding='utf-8'))
+    counts = run_data['counts']
+    assert counts['threshold'] == 10
+    assert counts['n_exclusive'] == 0
+    assert counts['n_rescued'] == 15
+    assert counts['max_ambiguous_samples'] == 7
+    header = (cls_dir / 'mutations.tsv').read_text(encoding='utf-8')
+    lines = header.splitlines()
+    assert len(lines) == 2
+    row = dict(zip(lines[0].split('\t'), lines[1].split('\t')))
+    assert row['pos'] == '1500'
+    assert row['n_samples'] == '3'
+    assert row['n_total'] == '10'
+    kmers = [line.split('\t') for line in _rows(cls_dir / 'kmers.tsv')]
+    rescued = [cols for cols in kmers if cols[2] == 'exclusive_callable']
+    assert len(rescued) == 15
+    assert all(cols[1] == '3' for cols in rescued)
+    stability_text = (cls_dir / 'stability.tsv').read_text(encoding='utf-8')
+    stability_lines = stability_text.splitlines()
+    last = dict(
+        zip(stability_lines[0].split('\t'), stability_lines[-1].split('\t'))
+    )
+    assert last['n_samples'] == '10'
+    assert last['n_exclusive'] == '15'

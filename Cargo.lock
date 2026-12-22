@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "gramep-core"
-version = "1.3.0"
+version = "2.0.0"
 dependencies = [
  "criterion",
  "needletail",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "gramep-py"
-version = "1.3.0"
+version = "2.0.0"
 dependencies = [
  "gramep-core",
  "pyo3",

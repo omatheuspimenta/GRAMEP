@@ -57,7 +57,7 @@ def test_get_mutations_voc(variant, tmp_path):
     header = tsv.read_text(encoding='utf-8').splitlines()[0]
     assert header == (
         'contig\tpos\tref\talt\ttype\tn_samples\tn_total\tfraction\t'
-        'n_kmers\tgene\tfeature_type\tproduct'
+        'n_kmers\tgene\tfeature_type\tproduct\taa_change'
     )
 
 

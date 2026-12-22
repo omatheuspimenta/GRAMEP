@@ -1,5 +1,8 @@
 import ast
+import base64
+import html
 import json
+import random
 import re
 import shutil
 import tomllib
@@ -16,6 +19,7 @@ runner = CliRunner()
 
 SYN_REF = 'tests/data/syn_snp/reference.fasta'
 SYN_VAR = 'tests/data/syn_snp/variant.fasta'
+SYN_ANN = 'tests/data/syn_snp/annotation.gff3'
 _REPORT_PKG = Path(__file__).resolve().parents[1] / 'gramep' / 'report'
 _BUILD_PATH = _REPORT_PKG / 'build.py'
 _CSS_PATH = _REPORT_PKG / 'static' / 'report.css'
@@ -83,24 +87,50 @@ class _SectionParser(HTMLParser):
             self.methods_chunks.append(data)
 
 
-def _run_syn_snp(out_dir: Path) -> Path:
-    res = runner.invoke(
-        app,
-        [
-            'get-mutations',
-            '--rpath',
-            SYN_REF,
-            '--spath',
-            SYN_VAR,
-            '-w',
-            '15',
-            '-s',
-            '1',
-            '--save-path',
-            str(out_dir),
-            '--no-interactive',
-        ],
-    )
+class _TileParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.current_field: str | None = None
+        self.chunks: list[str] = []
+        self.tiles: list[tuple[str, str]] = []
+
+    def handle_starttag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
+        attr_map = dict(attrs)
+        classes = (attr_map.get('class') or '').split()
+        if tag == 'p' and 'tile-value' in classes and 'data-field' in attr_map:
+            self.current_field = attr_map['data-field']
+            self.chunks = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == 'p' and self.current_field is not None:
+            self.tiles.append((self.current_field, ''.join(self.chunks)))
+            self.current_field = None
+
+    def handle_data(self, data: str) -> None:
+        if self.current_field is not None:
+            self.chunks.append(data)
+
+
+def _run_syn_snp(out_dir: Path, apath: str | None = None) -> Path:
+    cmd = [
+        'get-mutations',
+        '--rpath',
+        SYN_REF,
+        '--spath',
+        SYN_VAR,
+        '-w',
+        '15',
+        '-s',
+        '1',
+        '--save-path',
+        str(out_dir),
+        '--no-interactive',
+    ]
+    if apath is not None:
+        cmd.extend(['--apath', apath])
+    res = runner.invoke(app, cmd)
     assert res.exit_code == 0, res.output
     return out_dir / 'variant'
 
@@ -295,3 +325,283 @@ def test_unique_ids(report_html: str) -> None:
     )
     for target in (*href_targets, *url_targets):
         assert target in id_set, target
+
+
+def test_logo_embedded(report_html: str) -> None:
+    matches = re.findall(r'<img class="logo"[^>]*\bsrc="([^"]+)"', report_html)
+    assert len(matches) == 1
+    src = matches[0]
+    prefix = 'data:image/png;base64,'
+    assert src.startswith(prefix)
+    decoded = base64.b64decode(src[len(prefix) :])
+    assert decoded.startswith(b'\x89PNG')
+    assert decoded == (_REPORT_PKG / 'static' / 'logo.png').read_bytes()
+
+
+def test_leads_present(report_html: str) -> None:
+    text = tomllib.loads(_TEXT_PATH.read_text(encoding='utf-8'))
+    sections = (
+        'kmers',
+        'mutations',
+        'distribution',
+        'hotspots',
+        'sufficiency',
+        'parameters',
+    )
+    for sec in sections:
+        lead = html.escape(text[sec]['lead'], quote=False)
+        assert lead in report_html, sec
+
+
+def test_footer(class_dir: Path, report_html: str) -> None:
+    match = re.search(
+        r'<footer class="page-footer">(.*?)</footer>',
+        report_html,
+        flags=re.DOTALL,
+    )
+    assert match is not None
+    footer_html = match.group(1)
+    run = json.loads((class_dir / 'run.json').read_text(encoding='utf-8'))
+    assert run['version'] in footer_html
+    assert '10.1186/s12859-025-06037-z' in footer_html
+
+
+def test_title_has_class(report_html: str) -> None:
+    assert '<title>GRAMEP report: variant</title>' in report_html
+
+
+def test_date_format(report_html: str) -> None:
+    match = re.search(
+        r'<header class="masthead">(.*?)</header>',
+        report_html,
+        flags=re.DOTALL,
+    )
+    assert match is not None
+    assert '2023-11-14 22:13 UTC' in match.group(1)
+
+
+def test_tiles_trace_to_run_json(class_dir: Path, report_html: str) -> None:
+    parser = _TileParser()
+    parser.feed(report_html)
+    assert len(parser.tiles) >= 4
+    run = json.loads((class_dir / 'run.json').read_text(encoding='utf-8'))
+    for field, value_text in parser.tiles:
+        cur = run
+        for part in field.split('.'):
+            cur = cur[part]
+        assert value_text == str(cur), (field, value_text, cur)
+    assert 'k\u2011mer length' in report_html
+    assert 'Exclusive k\u2011mers' in report_html
+
+
+def test_summary_sentence(class_dir: Path, report_html: str) -> None:
+    match = re.search(
+        r'<p class="summary-sentence">(.*?)</p>',
+        report_html,
+        flags=re.DOTALL,
+    )
+    assert match is not None
+    sentence = match.group(1)
+    run = json.loads((class_dir / 'run.json').read_text(encoding='utf-8'))
+    assert str(run['counts']['n_samples']) in sentence
+    assert str(run['counts']['n_events']) in sentence
+    assert 'change a protein' not in sentence
+
+
+def test_mutation_table_annotated(tmp_path: Path) -> None:
+    ann_dir = _run_syn_snp(tmp_path / 'annotated', apath=SYN_ANN)
+    report = (ann_dir / 'report.html').read_text(encoding='utf-8')
+    sec = re.search(
+        r'<section id="mutations">(.*?)</section>', report, flags=re.DOTALL
+    )
+    assert sec is not None
+    mut_html = sec.group(1)
+    assert re.search(
+        r'<div class="table-wrap">\s*<table>.*?</table>\s*</div>',
+        mut_html,
+        flags=re.DOTALL,
+    )
+    headers = [
+        h.strip()
+        for h in re.findall(
+            r'<th(?:\s[^>]*)?>(.*?)</th>', mut_html, flags=re.DOTALL
+        )
+    ]
+    assert headers == [
+        'Protein change',
+        'Nucleotide change',
+        'Gene',
+        'Product',
+        'Type',
+        'Position',
+        'Samples carrying',
+    ]
+    assert 'Mutation' not in headers
+    rows = re.findall(r'<tr>(.*?)</tr>', mut_html, flags=re.DOTALL)
+    row_3100 = next(r for r in rows if '>3,100<' in r)
+    assert 'cdsB:S4*' in row_3100
+    assert '18 / 20 (90.0%)' in row_3100
+    assert 'width: 90.0%' in row_3100
+    row_3050 = next(r for r in rows if '>3,050<' in r)
+    assert '20 / 20 (100%)' in row_3050
+
+
+def test_mutation_table_unannotated(report_html: str) -> None:
+    sec = re.search(
+        r'<section id="mutations">(.*?)</section>',
+        report_html,
+        flags=re.DOTALL,
+    )
+    assert sec is not None
+    mut_html = sec.group(1)
+    assert re.search(
+        r'<div class="table-wrap">\s*<table>.*?</table>\s*</div>',
+        mut_html,
+        flags=re.DOTALL,
+    )
+    headers = [
+        h.strip()
+        for h in re.findall(
+            r'<th(?:\s[^>]*)?>(.*?)</th>', mut_html, flags=re.DOTALL
+        )
+    ]
+    assert headers == [
+        'Nucleotide change',
+        'Type',
+        'Position',
+        'Samples carrying',
+    ]
+
+
+def test_hotspot_location_format(class_dir: Path, tmp_path: Path) -> None:
+    copy_dir = tmp_path / 'hotspot_fmt'
+    shutil.copytree(class_dir, copy_dir)
+    header = (
+        'contig\tstart0\tend0\tn_sites\tfold\tq_poisson\tq_nb\tconfidence\n'
+    )
+    row = 'syn_ref\t2999\t3299\t4\t12.500\t1.0e-3\t\thigh_confidence\n'
+    (copy_dir / 'hotspots.tsv').write_text(header + row, encoding='utf-8')
+    rebuilt = build_report(copy_dir).read_text(encoding='utf-8')
+    sec = re.search(
+        r'<section id="hotspots">(.*?)</section>', rebuilt, flags=re.DOTALL
+    )
+    assert sec is not None
+    hs_html = sec.group(1)
+    assert 'syn_ref:3,000-3,299' in hs_html
+    assert '>300<' in hs_html
+    assert '12.5\u00d7' in hs_html
+    assert '>\u2013<' in hs_html
+    assert '>High<' in hs_html
+
+
+def test_hotspot_skips_empty_gene_name(
+    class_dir: Path, tmp_path: Path
+) -> None:
+    copy_dir = tmp_path / 'hotspot_empty_gene'
+    shutil.copytree(class_dir, copy_dir)
+    hs_header = (
+        'contig\tstart0\tend0\tn_sites\tfold\tq_poisson\tq_nb\tconfidence\n'
+    )
+    hs_row = 'syn_ref\t2999\t3299\t4\t12.500\t1.0e-3\t\thigh_confidence\n'
+    (copy_dir / 'hotspots.tsv').write_text(
+        hs_header + hs_row, encoding='utf-8'
+    )
+    genes_tsv = copy_dir / 'plots' / 'lollipop_genes.tsv'
+    genes_header = 'contig\tstart\tend\tname\trow\thas_mutation\n'
+    genes_rows = (
+        'syn_ref\t3000\t3050\tgeneA\t0\t1\n'
+        'syn_ref\t3060\t3090\t\t0\t0\n'
+        'syn_ref\t3100\t3150\tgeneB\t0\t1\n'
+    )
+    genes_tsv.write_text(genes_header + genes_rows, encoding='utf-8')
+    rebuilt = build_report(copy_dir).read_text(encoding='utf-8')
+    sec = re.search(
+        r'<section id="hotspots">(.*?)</section>', rebuilt, flags=re.DOTALL
+    )
+    assert sec is not None
+    hs_html = sec.group(1)
+    assert 'geneA, geneB' in hs_html
+    assert ', ,' not in hs_html
+    assert not re.search(r'<td(?:\s[^>]*)?>\s*, ', hs_html)
+
+
+def test_sufficiency_figure_and_verdict(report_html: str) -> None:
+    sec = re.search(
+        r'<section id="sufficiency">(.*?)</section>',
+        report_html,
+        flags=re.DOTALL,
+    )
+    assert sec is not None
+    suf_html = sec.group(1)
+    assert '<svg' in suf_html
+    reached_re = r'The mean similarity reaches 0\.95 with \d+ samples\.'
+    not_reached_re = (
+        r'The mean similarity stays below 0\.95 even with \d+ samples,'
+    )
+    assert re.search(reached_re, suf_html) or re.search(
+        not_reached_re, suf_html
+    )
+
+
+def test_details_folding(report_html: str) -> None:
+    summary_sec = re.search(
+        r'<section id="summary">(.*?)</section>', report_html, flags=re.DOTALL
+    )
+    assert summary_sec is not None
+    assert re.search(
+        r'<details>.*?<table id="summary-table">.*?</details>',
+        summary_sec.group(1),
+        flags=re.DOTALL,
+    )
+    params_sec = re.search(
+        r'<section id="parameters">(.*?)</section>',
+        report_html,
+        flags=re.DOTALL,
+    )
+    assert params_sec is not None
+    assert re.search(
+        r'<details>.*?<table>.*?</details>',
+        params_sec.group(1),
+        flags=re.DOTALL,
+    )
+
+
+def test_rescued_kmers_reported(tmp_path: Path) -> None:
+    rng = random.Random(7)
+    ref = ''.join(rng.choice('ACGT') for _ in range(3000))
+    alt = {'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}
+    carrier = ref[:1499] + alt[ref[1499]] + ref[1500:]
+    masked = carrier[:1492] + 'N' + carrier[1493:1506] + 'N' + carrier[1507:]
+    ref_path = tmp_path / 'ref.fasta'
+    ref_path.write_text(f'>r\n{ref}\n', encoding='utf-8')
+    records = [f'>m{i}\n{masked}\n' for i in range(7)]
+    records += [f'>c{i}\n{carrier}\n' for i in range(3)]
+    cls_path = tmp_path / 'cls.fasta'
+    cls_path.write_text(''.join(records), encoding='utf-8')
+    out_dir = tmp_path / 'out'
+    cmd = [
+        'get-mutations',
+        '--rpath',
+        str(ref_path),
+        '--spath',
+        str(cls_path),
+        '-w',
+        '15',
+        '-s',
+        '1',
+        '--save-path',
+        str(out_dir),
+        '--no-interactive',
+    ]
+    res = runner.invoke(app, cmd)
+    assert res.exit_code == 0, res.output
+    report = (out_dir / 'cls' / 'report.html').read_text(encoding='utf-8')
+    parser = _SummaryParser()
+    parser.feed(report)
+    assert ('counts.n_rescued', '15') in parser.cells
+    assert 'Another 15 k-mers below the threshold were kept' in report
+    assert 'at most 7 samples had an ambiguous base' in report
+
+
+def test_no_rescued_sentence_without_rescue(report_html: str) -> None:
+    assert 'k-mers below the threshold were kept' not in report_html

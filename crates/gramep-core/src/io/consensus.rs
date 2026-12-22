@@ -104,6 +104,7 @@ mod tests {
             },
             kind,
             samples,
+            aligned: Vec::new(),
             n_kmers: 1,
         }
     }
@@ -156,6 +157,7 @@ mod tests {
         let ev = event_call(2, 10, &[ref_base], &[alt_base], EventKind::Snp, vec![0, 1]);
         let calls = Calls {
             events: vec![ev],
+            uncovered: Vec::new(),
             signals: Vec::new(),
             sample_names: vec!["s1".into(), "s2".into()],
             n_samples: 2,
@@ -182,6 +184,7 @@ mod tests {
                 event_call(0, 2, b"G", b"T", EventKind::Snp, vec![0, 1]),
                 event_call(0, 5, b"C", b"A", EventKind::Snp, vec![0, 1, 2]),
             ],
+            uncovered: Vec::new(),
             signals: Vec::new(),
             sample_names: vec!["s1".into(), "s2".into(), "s3".into(), "s4".into()],
             n_samples: 4,
@@ -201,6 +204,7 @@ mod tests {
                 event_call(0, 2, b"G", b"A", EventKind::Snp, vec![0]),
                 event_call(0, 7, b"A", b"T", EventKind::Snp, vec![0]),
             ],
+            uncovered: Vec::new(),
             signals: Vec::new(),
             sample_names: vec!["s1".into()],
             n_samples: 1,
@@ -216,6 +220,7 @@ mod tests {
         let reference = Reference::from_records(vec![("c1".into(), vec![b'A'; 150])]);
         let calls = Calls {
             events: Vec::new(),
+            uncovered: Vec::new(),
             signals: Vec::new(),
             sample_names: Vec::new(),
             n_samples: 0,
@@ -242,6 +247,7 @@ mod tests {
             .collect();
         let calls = Calls {
             events,
+            uncovered: Vec::new(),
             signals: Vec::new(),
             sample_names: vec!["s1".into()],
             n_samples: 1,

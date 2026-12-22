@@ -78,6 +78,7 @@ mod tests {
                     },
                     kind: EventKind::Snp,
                     samples: vec![0, 1, 2],
+                    aligned: Vec::new(),
                     n_kmers: 5,
                 },
                 CalledEvent {
@@ -89,9 +90,11 @@ mod tests {
                     },
                     kind: EventKind::Del,
                     samples: vec![3],
+                    aligned: Vec::new(),
                     n_kmers: 2,
                 },
             ],
+            uncovered: Vec::new(),
             signals: Vec::new(),
             sample_names: vec!["s1".into(), "s2".into(), "s3".into(), "s4".into()],
             n_samples: 4,
@@ -187,6 +190,7 @@ mod tests {
             },
             kind: EventKind::Snp,
             samples: vec![0],
+            aligned: Vec::new(),
             n_kmers: 1,
         });
         let vcf = render(&reference, &calls);

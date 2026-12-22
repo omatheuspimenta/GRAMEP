@@ -9,8 +9,12 @@ use std::time::Instant;
 
 use gramep_core::annotate::{annotate, Annotation};
 use gramep_core::autok::auto_k;
-use gramep_core::call::{call_class_on_demand, Sample, SignalStatus};
-use gramep_core::config::{Config, Frequency, HotspotModel, KChoice, Layout, Preset, Strand};
+use gramep_core::call::{
+    call_class_on_demand, call_class_rescued, rescue_class, CallableRule, Sample, SignalStatus,
+};
+use gramep_core::config::{
+    Ambiguous, Config, Frequency, HotspotModel, KChoice, Layout, Preset, Strand,
+};
 use gramep_core::count::sample_kmers;
 use gramep_core::density::{callable_counts, default_window, windows};
 use gramep_core::error::GramepError;
@@ -24,7 +28,8 @@ use gramep_core::refindex::{RefSet, Reference};
 use gramep_core::samples::{class_name, resolve, Class, Input, SampleSource};
 use gramep_core::select::Selection;
 use gramep_core::stability::{
-    low_confidence, render_tsv, stability_rows, StabilityPool, POOL_SIZE, SKETCH_TARGET,
+    low_confidence, render_tsv, stability_rows, StabilityPool, StabilityRule, POOL_SIZE,
+    SKETCH_TARGET,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -98,6 +103,7 @@ struct RunMeta<'a> {
     command: Command,
     timing: &'a Timing,
     calls: Option<(usize, usize, usize, u64)>,
+    rescue: Option<(usize, u64)>,
     density: Option<DensityMeta>,
     stability: StabilityMeta,
     warnings: Vec<String>,
@@ -332,6 +338,7 @@ fn write_kmers_tsv<K: KmerBits>(
     threshold: u64,
     frequency: Frequency,
     k: usize,
+    rescued: &[(K, u64)],
 ) -> Result<(), ApiError> {
     let io_err = |source| GramepError::Io {
         path: path.to_path_buf(),
@@ -346,7 +353,11 @@ fn write_kmers_tsv<K: KmerBits>(
             Frequency::Total => total,
         };
         let label = if count < threshold {
-            "below_threshold"
+            if rescued.binary_search_by_key(&kmer, |&(x, _)| x).is_ok() {
+                "exclusive_callable"
+            } else {
+                "below_threshold"
+            }
         } else if refset.contains(kmer) {
             "informative_shared"
         } else {
@@ -457,6 +468,15 @@ fn format_run_json<K: KmerBits>(
         map.insert(
             "n_uncovered_events".to_string(),
             serde_json::json!(n_uncovered_events),
+        );
+    }
+    if let (Some(map), Some((n_rescued, max_ambiguous_samples))) =
+        (counts.as_object_mut(), meta.rescue)
+    {
+        map.insert("n_rescued".to_string(), serde_json::json!(n_rescued));
+        map.insert(
+            "max_ambiguous_samples".to_string(),
+            serde_json::json!(max_ambiguous_samples),
         );
     }
     let wall_seconds = if meta.timing.reproducible {
@@ -611,6 +631,24 @@ fn write_output(path: &Path, content: &str) -> Result<(), ApiError> {
     })
 }
 
+fn rescue_candidates<K: KmerBits>(
+    acc: &mut PartitionedAccumulator<K>,
+    refset: &RefSet<K>,
+    threshold: u64,
+    min_count: u64,
+) -> Result<Vec<(K, u64)>, GramepError> {
+    let mut out = Vec::new();
+    acc.for_each_entry(|kmer, prevalence, _total| {
+        let count = u64::from(prevalence);
+        if !refset.contains(kmer) && count >= min_count && count < threshold {
+            out.push((kmer, count));
+        }
+        Ok(())
+    })?;
+    out.sort_unstable_by_key(|&(kmer, _)| kmer);
+    Ok(out)
+}
+
 fn run_with_width<K: KmerBits>(
     req: &RunRequest,
     class: &Class,
@@ -638,24 +676,10 @@ fn run_with_width<K: KmerBits>(
     )?;
     let refset = RefSet::<K>::build(Path::new(&req.reference), k, req.config.strand)?;
     let sel = acc.select(&refset, req.config.frequency, req.config.cut)?;
-    let n_samples = acc.n_samples() as usize;
-    let rows = stability_rows(
-        &class.name,
-        n_samples,
-        &pool,
-        &sel,
-        &refset,
-        req.config.frequency,
-        req.config.cut,
-        req.config.seed,
-    )?;
-    let stability = StabilityMeta {
-        pool: pool.len(),
-        scale: pool.scale(),
-    };
-    drop(pool);
-    let warnings: Vec<String> = low_confidence(&rows, n_samples).into_iter().collect();
-    let stability_tsv = render_tsv(&rows);
+    let eligible = req.config.frequency == Frequency::Prevalence
+        && req.config.ambiguous == Ambiguous::SkipKmer
+        && req.include_ids.is_none();
+    let has_ambiguous = acc.skipped_windows() > 0;
 
     let class_dir = outdir.join(&class.name);
     std::fs::create_dir_all(&class_dir).map_err(|source| {
@@ -665,33 +689,56 @@ fn run_with_width<K: KmerBits>(
         })
     })?;
 
-    write_kmers_tsv(
-        &class_dir.join("kmers.tsv"),
-        &mut acc,
-        &refset,
-        sel.threshold.value,
-        req.config.frequency,
-        k,
-    )?;
     let threshold_tsv = format_threshold_tsv(&sel);
     write_output(&class_dir.join("threshold.tsv"), &threshold_tsv)?;
-    write_output(&class_dir.join("stability.tsv"), &stability_tsv)?;
 
-    let (calls, density) = if meta.command == Command::Mutations {
+    let pool_positions: Vec<u64> = pool.positions().to_vec();
+    let pool_kmers: Vec<K> = if eligible && has_ambiguous {
+        pool.absent_kmers(&refset)
+    } else {
+        Vec::new()
+    };
+
+    let (calls, rescue, density, rescued, masks) = if meta.command == Command::Mutations {
         let reference = Reference::load(Path::new(&req.reference))?;
         let source = ClassSource {
             class,
             layout: req.config.layout,
         };
         let exclusive: Vec<K> = sel.exclusive.iter().map(|&(kmer, _)| kmer).collect();
-        let (calls, _) = call_class_on_demand(
-            &reference,
-            &refset,
-            &exclusive,
-            k,
-            req.config.strand,
-            &source,
-        )?;
+        let (calls, rescued, max_ambiguous, masks) = if eligible {
+            let threshold = sel.threshold.value;
+            let n_samples = acc.n_samples();
+            let mut candidates =
+                |min_count: u64| rescue_candidates(&mut acc, &refset, threshold, min_count);
+            let rule = CallableRule {
+                threshold,
+                n_samples,
+                candidates: &mut candidates,
+                pool_positions: &pool_positions,
+                pool_kmers: &pool_kmers,
+            };
+            let res = call_class_rescued(
+                &reference,
+                &refset,
+                &exclusive,
+                k,
+                req.config.strand,
+                &source,
+                rule,
+            )?;
+            (res.calls, res.rescued, res.max_ambiguous, res.masks)
+        } else {
+            let (calls, _) = call_class_on_demand(
+                &reference,
+                &refset,
+                &exclusive,
+                k,
+                req.config.strand,
+                &source,
+            )?;
+            (calls, Vec::new(), 0, Vec::new())
+        };
         let hits = annotation
             .map(|a| annotate(a, &reference, &calls))
             .unwrap_or_default();
@@ -752,15 +799,86 @@ fn run_with_width<K: KmerBits>(
             .filter(|s| s.status == SignalStatus::Unplaced)
             .count();
         let n_uncovered = calls.stats.uncovered_events;
+        let rescue_meta = eligible.then_some((rescued.len(), max_ambiguous));
         (
             Some((calls.events.len(), n_signals, n_unplaced, n_uncovered)),
+            rescue_meta,
             Some(density_meta),
+            rescued,
+            masks,
         )
+    } else if eligible && has_ambiguous {
+        let reference = Reference::load(Path::new(&req.reference))?;
+        let source = ClassSource {
+            class,
+            layout: req.config.layout,
+        };
+        let exclusive: Vec<K> = sel.exclusive.iter().map(|&(kmer, _)| kmer).collect();
+        let threshold = sel.threshold.value;
+        let n_samples = acc.n_samples();
+        let mut candidates =
+            |min_count: u64| rescue_candidates(&mut acc, &refset, threshold, min_count);
+        let rule = CallableRule {
+            threshold,
+            n_samples,
+            candidates: &mut candidates,
+            pool_positions: &pool_positions,
+            pool_kmers: &pool_kmers,
+        };
+        let res = rescue_class(
+            &reference,
+            &refset,
+            &exclusive,
+            k,
+            req.config.strand,
+            &source,
+            rule,
+        )?;
+        let rescue_meta = Some((res.rescued.len(), res.max_ambiguous));
+        (None, rescue_meta, None, res.rescued, res.masks)
     } else {
-        (None, None)
+        let rescue_meta = eligible.then_some((0, 0));
+        (None, rescue_meta, None, Vec::new(), Vec::new())
     };
 
+    let n_samples = acc.n_samples() as usize;
+    let rescued_keys: Vec<K> = rescued.iter().map(|&(kmer, _)| kmer).collect();
+    let stability_rule = StabilityRule {
+        rescued: &rescued_keys,
+        masks: &masks,
+    };
+    let rows = stability_rows(
+        &class.name,
+        n_samples,
+        &pool,
+        &sel,
+        &refset,
+        req.config.frequency,
+        req.config.cut,
+        req.config.seed,
+        eligible.then_some(&stability_rule),
+    )?;
+    let stability = StabilityMeta {
+        pool: pool.len(),
+        scale: pool.scale(),
+    };
+    drop(pool);
+    let warnings: Vec<String> = low_confidence(&rows, n_samples).into_iter().collect();
+    let stability_tsv = render_tsv(&rows);
+    write_output(&class_dir.join("stability.tsv"), &stability_tsv)?;
+
+    write_kmers_tsv(
+        &class_dir.join("kmers.tsv"),
+        &mut acc,
+        &refset,
+        sel.threshold.value,
+        req.config.frequency,
+        k,
+        &rescued,
+    )?;
+
     meta.calls = calls;
+    meta.rescue = rescue;
     meta.density = density;
     meta.stability = stability;
     meta.warnings = warnings;
@@ -831,6 +949,7 @@ fn run_class(req: &RunRequest, command: Command) -> Result<Summary, ApiError> {
             command,
             timing: &timing,
             calls: None,
+            rescue: None,
             density: None,
             stability: StabilityMeta {
                 pool: 0,

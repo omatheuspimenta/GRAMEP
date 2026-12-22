@@ -6,6 +6,7 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::alphabet::{complement, decode, encode};
+use crate::callable;
 use crate::config::Strand;
 use crate::error::GramepError;
 use crate::kmer::{KmerBits, KmerIter};
@@ -830,8 +831,12 @@ pub struct SampleSignal {
 /// Result for one sample before aggregation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SampleCalls<K> {
-    /// Events with the exclusive k-mers of the run that produced them (sorted, deduplicated).
+    /// Events of informative runs with the exclusive k-mers of this sample that cover them
+    /// (sorted, deduplicated); an empty list means none covers the event.
     pub events: Vec<(Event, Vec<K>)>,
+    /// Events of non-informative runs (sorted, deduplicated). They only add carriers to
+    /// events that some sample covers with an exclusive k-mer of its own.
+    pub passive: Vec<Event>,
     /// Structural records (field `sample` is 0 here; set by `aggregate`).
     pub signals: Vec<SampleSignal>,
     /// Counters.
@@ -856,10 +861,27 @@ pub struct CalledEvent {
     pub event: Event,
     /// Its type.
     pub kind: EventKind,
-    /// Indices (into `Calls::sample_names`) of the carrying samples, ascending.
+    /// Indices (into Calls::sample_names) of the carrying samples, ascending: those with an
+    /// exclusive k-mer of their own covering the event and those in `aligned`.
     pub samples: Vec<u32>,
+    /// Indices of the carrying samples that have no exclusive k-mer of their own covering
+    /// the event, found in the alignment of one of their runs (a subset of `samples`),
+    /// ascending.
+    pub aligned: Vec<u32>,
     /// Distinct exclusive k-mers supporting it, over all carrying samples.
     pub n_kmers: u64,
+}
+
+/// An event found in informative runs but covered by an exclusive k-mer in no sample.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UncoveredEvent {
+    /// The event.
+    pub event: Event,
+    /// Its type.
+    pub kind: EventKind,
+    /// Indices (into `Calls::sample_names`) of the samples showing it in an informative run,
+    /// ascending.
+    pub samples: Vec<u32>,
 }
 
 /// Calls of one class.
@@ -867,6 +889,8 @@ pub struct CalledEvent {
 pub struct Calls {
     /// Events sorted by `event`.
     pub events: Vec<CalledEvent>,
+    /// Events covered by an exclusive k-mer in no sample, sorted by `event`; not called.
+    pub uncovered: Vec<UncoveredEvent>,
     /// Structural records sorted (derived order).
     pub signals: Vec<SampleSignal>,
     /// Sample names in sample-index order (sorted, see `aggregate`).
@@ -909,6 +933,7 @@ fn covering_kmers<K: KmerBits>(
 pub fn call_sample<K: KmerBits>(ctx: &CallContext<'_, K>, contigs: &[&[u8]]) -> SampleCalls<K> {
     let mut out = SampleCalls {
         events: Vec::new(),
+        passive: Vec::new(),
         signals: Vec::new(),
         stats: CallStats::default(),
     };
@@ -930,6 +955,13 @@ pub fn call_sample<K: KmerBits>(ctx: &CallContext<'_, K>, contigs: &[&[u8]]) -> 
         let sample_contig = u32::try_from(c).unwrap_or(u32::MAX);
         for run in &scan.runs {
             if !run.informative {
+                if let SpannedOutcome::Events(events) =
+                    extract_spanned_events(contig, run, ctx.k, ctx.reference, ctx.positions)
+                {
+                    for (event, _) in events {
+                        out.passive.push(event);
+                    }
+                }
                 continue;
             }
             out.stats.informative_runs = out.stats.informative_runs.saturating_add(1);
@@ -941,9 +973,8 @@ pub fn call_sample<K: KmerBits>(ctx: &CallContext<'_, K>, contigs: &[&[u8]]) -> 
                         if kmers.is_empty() {
                             out.stats.uncovered_events =
                                 out.stats.uncovered_events.saturating_add(1);
-                        } else {
-                            out.events.push((event, kmers));
                         }
+                        out.events.push((event, kmers));
                     }
                 }
                 SpannedOutcome::Signal(signal) => {
@@ -973,6 +1004,8 @@ pub fn call_sample<K: KmerBits>(ctx: &CallContext<'_, K>, contigs: &[&[u8]]) -> 
         }
     }
 
+    out.passive.sort_unstable();
+    out.passive.dedup();
     out
 }
 
@@ -999,10 +1032,28 @@ fn add_stats(total: &mut CallStats, part: &CallStats) {
     total.uncovered_events = total.uncovered_events.saturating_add(part.uncovered_events);
 }
 
+struct EventEntry<K> {
+    covered: Vec<u32>,
+    kmers: Vec<K>,
+    uncovered: Vec<u32>,
+    passive: Vec<u32>,
+}
+
+impl<K> Default for EventEntry<K> {
+    fn default() -> Self {
+        Self {
+            covered: Vec::new(),
+            kmers: Vec::new(),
+            uncovered: Vec::new(),
+            passive: Vec::new(),
+        }
+    }
+}
+
 /// Builds `Calls` from per-sample results added in any order (see `aggregate`).
 pub struct Aggregator<K> {
     sample_names: Vec<String>,
-    events: BTreeMap<Event, (Vec<u32>, Vec<K>)>,
+    events: BTreeMap<Event, EventEntry<K>>,
     signals: Vec<SampleSignal>,
     stats: CallStats,
 }
@@ -1027,42 +1078,76 @@ impl<K: KmerBits> Aggregator<K> {
         }
         for (event, kmers) in calls.events {
             let entry = self.events.entry(event).or_default();
-            entry.0.push(idx);
-            entry.1.extend(kmers);
+            if kmers.is_empty() {
+                entry.uncovered.push(idx);
+            } else {
+                entry.covered.push(idx);
+                entry.kmers.extend(kmers);
+            }
+        }
+        for event in calls.passive {
+            self.events.entry(event).or_default().passive.push(idx);
         }
     }
 
     /// Sorts and deduplicates every event's k-mers and samples (bounds memory).
     pub fn compact(&mut self) {
-        for (samples, kmers) in self.events.values_mut() {
-            samples.sort_unstable();
-            samples.dedup();
-            kmers.sort_unstable();
-            kmers.dedup();
+        for entry in self.events.values_mut() {
+            entry.covered.sort_unstable();
+            entry.covered.dedup();
+            entry.kmers.sort_unstable();
+            entry.kmers.dedup();
+            entry.uncovered.sort_unstable();
+            entry.uncovered.dedup();
+            entry.passive.sort_unstable();
+            entry.passive.dedup();
         }
     }
 
     /// The aggregated calls.
     pub fn finish(mut self) -> Calls {
         self.compact();
-        let events = self
-            .events
-            .into_iter()
-            .map(|(event, (samples, kmers))| {
-                let kind = event_kind(&event);
-                let n_kmers = u64::try_from(kmers.len()).unwrap_or(u64::MAX);
-                CalledEvent {
+        let mut events = Vec::new();
+        let mut uncovered = Vec::new();
+        for (event, entry) in self.events {
+            let kind = event_kind(&event);
+            if entry.covered.is_empty() {
+                if !entry.uncovered.is_empty() {
+                    uncovered.push(UncoveredEvent {
+                        event,
+                        kind,
+                        samples: entry.uncovered,
+                    });
+                }
+            } else {
+                let mut aligned: Vec<u32> = entry
+                    .uncovered
+                    .into_iter()
+                    .chain(entry.passive)
+                    .filter(|s| entry.covered.binary_search(s).is_err())
+                    .collect();
+                aligned.sort_unstable();
+                aligned.dedup();
+                let mut samples = entry.covered;
+                if !aligned.is_empty() {
+                    samples.extend_from_slice(&aligned);
+                    samples.sort_unstable();
+                }
+                let n_kmers = u64::try_from(entry.kmers.len()).unwrap_or(u64::MAX);
+                events.push(CalledEvent {
                     event,
                     kind,
                     samples,
+                    aligned,
                     n_kmers,
-                }
-            })
-            .collect();
+                });
+            }
+        }
         self.signals.sort();
         let n_samples = u32::try_from(self.sample_names.len()).unwrap_or(u32::MAX);
         Calls {
             events,
+            uncovered,
             signals: self.signals,
             sample_names: self.sample_names,
             n_samples,
@@ -1197,12 +1282,7 @@ impl SampleSource for Vec<Sample> {
 
 type OrderKey = (String, [u8; 32]);
 
-struct SampleRuns {
-    contigs: Vec<Vec<Run>>,
-}
-
 struct Pass1Sample<K> {
-    runs: SampleRuns,
     key: OrderKey,
     kmers: Vec<K>,
 }
@@ -1230,15 +1310,11 @@ fn pass1_sample<K: KmerBits>(
     strand: Strand,
     refset: &RefSet<K>,
     exclusive: &[K],
+    with_gaps: bool,
 ) -> Pass1Sample<K> {
-    let mut sample_runs = Vec::with_capacity(contigs.len());
     let mut kmers = Vec::new();
     for contig in contigs {
-        let runs: Vec<Run> = find_runs(contig, k, strand, refset, exclusive)
-            .runs
-            .into_iter()
-            .filter(|r| r.informative)
-            .collect();
+        let runs = find_runs(contig, k, strand, refset, exclusive).runs;
         for run in &runs {
             let left = run.left_flank();
             let right = run.right_flank();
@@ -1251,15 +1327,104 @@ fn pass1_sample<K: KmerBits>(
                 }
             }
         }
-        sample_runs.push(runs);
+        if with_gaps {
+            callable::gap_span_kmers::<K>(contig, k, &mut kmers);
+        }
     }
     Pass1Sample {
-        runs: SampleRuns {
-            contigs: sample_runs,
-        },
         key: (name.to_string(), sample_digest(contigs)),
         kmers,
     }
+}
+
+type Pass3Hits = (Vec<(usize, u64)>, Vec<(usize, u128)>);
+
+#[allow(clippy::too_many_arguments)]
+fn pass3_sample<K: KmerBits>(
+    contigs: &[Vec<u8>],
+    k: usize,
+    strand: Strand,
+    reference: &Reference,
+    refset: &RefSet<K>,
+    exclusive: &[K],
+    on_demand: &OnDemand<K>,
+    blocked: &callable::BlockedIndex,
+    candidates: &[(K, u64)],
+    pool_kmers: &[K],
+    cover: &callable::SlotCover,
+    class_n: u64,
+) -> Pass3Hits {
+    let canonical = strand == Strand::Canonical;
+    let ref_contigs = reference.contigs();
+    let mut out = Vec::new();
+    let mut masks = Vec::new();
+    let mut kept: Vec<(usize, Option<usize>, Option<usize>)> = Vec::new();
+    for contig in contigs {
+        for run in find_runs(contig, k, strand, refset, exclusive).runs {
+            let Some(win_end) = run
+                .start
+                .checked_add(run.len)
+                .and_then(|v| v.checked_add(k))
+                .and_then(|v| v.checked_sub(1))
+            else {
+                continue;
+            };
+            let Some(window_slice) = contig.get(run.start..win_end) else {
+                continue;
+            };
+            kept.clear();
+            for (offset, kmer) in KmerIter::<K>::new(window_slice, k, canonical) {
+                let cand_idx = candidates.binary_search_by_key(&kmer, |&(ck, _)| ck).ok();
+                let pool_idx = pool_kmers.binary_search(&kmer).ok();
+                if cand_idx.is_some() || pool_idx.is_some() {
+                    if let Some(x) = run.start.checked_add(offset) {
+                        kept.push((x, cand_idx, pool_idx));
+                    }
+                }
+            }
+            if kept.is_empty() {
+                continue;
+            }
+            let mut placed = place_flank(contig, run.left_flank(), true, k, on_demand);
+            if placed.is_none() {
+                placed = place_flank(contig, run.right_flank(), false, k, on_demand);
+            }
+            let Some((w, anchor)) = placed else {
+                continue;
+            };
+            let ref_contig = usize::try_from(anchor.contig)
+                .ok()
+                .and_then(|ci| ref_contigs.get(ci));
+            let Some(ref_contig) = ref_contig else {
+                continue;
+            };
+            let contig_len = ref_contig.seq.len();
+            for &(x, cand_idx, pool_idx) in &kept {
+                let Some(x_end) = x.checked_add(k) else {
+                    continue;
+                };
+                let mapped = callable::map_interval(w, anchor, k, x, x_end, contig_len);
+                if let Some((c, s, e)) = mapped {
+                    if let Some(idx) = cand_idx {
+                        let m = class_n.saturating_sub(blocked.count(c, s, e));
+                        out.push((idx, m));
+                    }
+                    if let Some(pidx) = pool_idx {
+                        let mask = cover.mask(c, s, e);
+                        if mask != 0 {
+                            masks.push((pidx, mask));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (out, masks)
+}
+
+struct Chunked<K> {
+    calls: Option<Calls>,
+    rescue: Rescue<K>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1270,19 +1435,42 @@ fn on_demand_chunked<K: KmerBits + Send + Sync, S: SampleSource + ?Sized>(
     k: usize,
     strand: Strand,
     samples: &S,
+    rule: Option<CallableRule<'_, K>>,
+    call: bool,
     chunk: usize,
-) -> Result<(Calls, usize), GramepError> {
+) -> Result<Chunked<K>, GramepError> {
+    let mut pool_lookup: Vec<(u64, usize)> = Vec::new();
+    let mut pool_gaps: Vec<Vec<(u32, u32, u32)>> = Vec::new();
+    if let Some(ref rule) = rule {
+        if rule.pool_positions.len() > 128 {
+            return Err(GramepError::Internal(
+                "stability pool has more than 128 samples".into(),
+            ));
+        }
+        if !rule.pool_positions.is_empty() {
+            pool_lookup = rule
+                .pool_positions
+                .iter()
+                .enumerate()
+                .map(|(p, &pos)| (pos, p))
+                .collect();
+            pool_lookup.sort_unstable();
+            pool_gaps = vec![Vec::new(); rule.pool_positions.len()];
+        }
+    }
+
     let step = chunk.max(1);
-    let mut per_sample_runs: Vec<SampleRuns> = Vec::new();
+    let with_gaps = rule.is_some();
     let mut keys: Vec<OrderKey> = Vec::new();
     let mut wanted: Vec<K> = Vec::new();
     samples.for_each_chunk(step, &mut |batch| {
         let part: Vec<Pass1Sample<K>> = batch
             .par_iter()
-            .map(|(name, contigs)| pass1_sample(name, contigs, k, strand, refset, exclusive))
+            .map(|(name, contigs)| {
+                pass1_sample(name, contigs, k, strand, refset, exclusive, with_gaps)
+            })
             .collect();
         for item in part {
-            per_sample_runs.push(item.runs);
             keys.push(item.key);
             wanted.extend(item.kmers);
         }
@@ -1293,26 +1481,53 @@ fn on_demand_chunked<K: KmerBits + Send + Sync, S: SampleSource + ?Sized>(
 
     let mut on_demand = OnDemand::build(reference, k, strand, &wanted)?;
 
-    let n = per_sample_runs.len();
+    let n = keys.len();
     let mut extra: Vec<K> = Vec::new();
+    let mut blocked = if with_gaps {
+        callable::BlockedIndex::new(reference.contigs().len(), k)
+    } else {
+        callable::BlockedIndex::default()
+    };
     let mut base = 0usize;
     samples.for_each_chunk(step, &mut |batch| {
         let end = checked_slice_end(base, batch.len(), n)?;
-        let part: Vec<K> = batch
+        let part: Vec<_> = batch
             .par_iter()
-            .zip(per_sample_runs[base..end].par_iter())
-            .flat_map(|((_, contigs), sample_runs)| {
+            .enumerate()
+            .map(|(i, (_, contigs))| {
                 let mut walk = Vec::new();
-                for (contig, runs) in contigs.iter().zip(&sample_runs.contigs) {
-                    for run in runs {
+                let mut gaps = Vec::new();
+                for contig in contigs {
+                    for run in find_runs(contig, k, strand, refset, exclusive).runs {
                         collect_walk(contig, run.left_flank(), true, k, &on_demand, &mut walk);
                         collect_walk(contig, run.right_flank(), false, k, &on_demand, &mut walk);
                     }
+                    if with_gaps {
+                        gaps.extend(callable::place_gaps(contig, k, reference, &on_demand));
+                    }
                 }
-                walk
+                if with_gaps {
+                    callable::merge_for_windows(&mut gaps, k);
+                }
+                (base.saturating_add(i), walk, gaps)
             })
             .collect();
-        extra.extend(part);
+        for (idx, walk, gaps) in part {
+            extra.extend(walk);
+            if with_gaps {
+                blocked.add_sample(&gaps);
+                if !pool_lookup.is_empty() && !gaps.is_empty() {
+                    let pos = u64::try_from(idx).unwrap_or(u64::MAX);
+                    if let Ok(found) = pool_lookup.binary_search_by_key(&pos, |&(x, _)| x) {
+                        if let Some(&(_, p)) = pool_lookup.get(found) {
+                            if let Some(slot) = pool_gaps.get_mut(p) {
+                                *slot = gaps;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         extra.sort_unstable();
         extra.dedup();
         base = end;
@@ -1323,73 +1538,249 @@ fn on_demand_chunked<K: KmerBits + Send + Sync, S: SampleSource + ?Sized>(
             "samples changed between passes".into(),
         ));
     }
+    if with_gaps {
+        blocked.finish();
+    }
 
     if !extra.is_empty() {
         wanted.extend(extra);
         on_demand = OnDemand::build(reference, k, strand, &wanted)?;
     }
-    drop(per_sample_runs);
     drop(wanted);
 
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
-    let mut rank = vec![0usize; n];
-    for (r, &i) in order.iter().enumerate() {
-        rank[i] = r;
+    let mut rescued: Vec<(K, u64)> = Vec::new();
+    let mut max_ambiguous = 0u64;
+    let mut masks: Vec<(K, u128)> = Vec::new();
+    if let Some(rule) = rule {
+        let cover =
+            callable::SlotCover::new(reference.contigs().len(), &pool_gaps).ok_or_else(|| {
+                GramepError::Internal("stability pool has more than 128 samples".into())
+            })?;
+        drop(pool_gaps);
+        let want_masks = !rule.pool_kmers.is_empty() && !cover.is_empty();
+        let t = rule.threshold;
+        let class_n = rule.n_samples;
+        max_ambiguous = blocked.max_window_count();
+        let candidates = if class_n > 0 && t > 0 && max_ambiguous > 0 {
+            let m_min = class_n.saturating_sub(max_ambiguous);
+            let num = u128::from(t) * u128::from(m_min) + u128::from(class_n) - 1;
+            let raw = num / u128::from(class_n);
+            let min_count = u64::try_from(raw).unwrap_or(u64::MAX).max(1);
+            if min_count < t {
+                (rule.candidates)(min_count)?
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        let pool_kmers: &[K] = if want_masks { rule.pool_kmers } else { &[] };
+        if !candidates.is_empty() || want_masks {
+            let mut min_m = vec![u64::MAX; candidates.len()];
+            let mut raw_masks: Vec<(usize, u128)> = Vec::new();
+            let mut base = 0usize;
+            samples.for_each_chunk(step, &mut |batch| {
+                let end = checked_slice_end(base, batch.len(), n)?;
+                let part: Vec<Pass3Hits> = batch
+                    .par_iter()
+                    .map(|(_, contigs)| {
+                        pass3_sample(
+                            contigs,
+                            k,
+                            strand,
+                            reference,
+                            refset,
+                            exclusive,
+                            &on_demand,
+                            &blocked,
+                            &candidates,
+                            pool_kmers,
+                            &cover,
+                            class_n,
+                        )
+                    })
+                    .collect();
+                for (cand_hits, mask_hits) in part {
+                    for (idx, m) in cand_hits {
+                        if let Some(slot) = min_m.get_mut(idx) {
+                            *slot = (*slot).min(m);
+                        }
+                    }
+                    raw_masks.extend(mask_hits);
+                }
+                if want_masks {
+                    raw_masks.sort_unstable();
+                    raw_masks.dedup();
+                }
+                base = end;
+                Ok(())
+            })?;
+            if base != n {
+                return Err(GramepError::Internal(
+                    "samples changed between passes".into(),
+                ));
+            }
+            for (&(kmer, c), &m) in candidates.iter().zip(&min_m) {
+                if m != u64::MAX
+                    && u128::from(c) * u128::from(class_n) >= u128::from(t) * u128::from(m)
+                {
+                    rescued.push((kmer, c));
+                }
+            }
+            if want_masks && !raw_masks.is_empty() {
+                masks.reserve(raw_masks.len());
+                for (pool_idx, mask) in raw_masks {
+                    if let Some(&kmer) = pool_kmers.get(pool_idx) {
+                        masks.push((kmer, mask));
+                    }
+                }
+                masks.sort_unstable();
+                masks.dedup();
+            }
+        }
     }
-    let names: Vec<String> = order.iter().map(|&i| keys[i].0.clone()).collect();
-    drop(order);
-    drop(keys);
+    drop(blocked);
 
     let n_stored = on_demand.n_stored();
-    let ctx = CallContext {
-        reference,
-        refset,
-        positions: &on_demand,
-        exclusive,
-        k,
-        strand,
-    };
-    let mut agg = Aggregator::new(names);
-    let mut base = 0usize;
-    samples.for_each_chunk(step, &mut |batch| {
-        let end = checked_slice_end(base, batch.len(), n)?;
-        let part: Vec<(u32, SampleCalls<K>)> = batch
-            .par_iter()
-            .zip(rank[base..end].par_iter())
-            .map(|((_, contigs), &r)| {
-                let slices: Vec<&[u8]> = contigs.iter().map(Vec::as_slice).collect();
-                (
-                    u32::try_from(r).unwrap_or(u32::MAX),
-                    call_sample(&ctx, &slices),
-                )
-            })
-            .collect();
-        for (r, calls) in part {
-            agg.add(r, calls);
+    let calls = if call {
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+        let mut rank = vec![0usize; n];
+        for (r, &i) in order.iter().enumerate() {
+            rank[i] = r;
         }
-        agg.compact();
-        base = end;
-        Ok(())
-    })?;
-    if base != n {
-        return Err(GramepError::Internal(
-            "samples changed between passes".into(),
-        ));
-    }
+        let names: Vec<String> = order.iter().map(|&i| keys[i].0.clone()).collect();
+        drop(order);
+        drop(keys);
 
-    Ok((agg.finish(), n_stored))
+        let merged_exclusive: Vec<K> = if rescued.is_empty() {
+            Vec::new()
+        } else {
+            let mut merged = Vec::with_capacity(exclusive.len().saturating_add(rescued.len()));
+            merged.extend_from_slice(exclusive);
+            merged.extend(rescued.iter().map(|&(kmer, _)| kmer));
+            merged.sort_unstable();
+            merged.dedup();
+            merged
+        };
+        let call_exclusive: &[K] = if rescued.is_empty() {
+            exclusive
+        } else {
+            &merged_exclusive
+        };
+
+        let ctx = CallContext {
+            reference,
+            refset,
+            positions: &on_demand,
+            exclusive: call_exclusive,
+            k,
+            strand,
+        };
+        let mut agg = Aggregator::new(names);
+        let mut base = 0usize;
+        samples.for_each_chunk(step, &mut |batch| {
+            let end = checked_slice_end(base, batch.len(), n)?;
+            let part: Vec<(u32, SampleCalls<K>)> = batch
+                .par_iter()
+                .zip(rank[base..end].par_iter())
+                .map(|((_, contigs), &r)| {
+                    let slices: Vec<&[u8]> = contigs.iter().map(Vec::as_slice).collect();
+                    (
+                        u32::try_from(r).unwrap_or(u32::MAX),
+                        call_sample(&ctx, &slices),
+                    )
+                })
+                .collect();
+            for (r, calls) in part {
+                agg.add(r, calls);
+            }
+            agg.compact();
+            base = end;
+            Ok(())
+        })?;
+        if base != n {
+            return Err(GramepError::Internal(
+                "samples changed between passes".into(),
+            ));
+        }
+        Some(agg.finish())
+    } else {
+        drop(keys);
+        None
+    };
+
+    Ok(Chunked {
+        calls,
+        rescue: Rescue {
+            n_stored,
+            rescued,
+            max_ambiguous,
+            masks,
+        },
+    })
+}
+
+/// Inputs of the callable-sample rule of `call_class_rescued`.
+pub struct CallableRule<'a, K> {
+    /// Prevalence threshold `T` of the class.
+    pub threshold: u64,
+    /// Number of samples `n` of the class (the prevalence denominator).
+    pub n_samples: u64,
+    /// Called once with `min_count`; returns the k-mers absent from the reference whose
+    /// prevalence lies in `[min_count, threshold)`, with that prevalence, sorted by k-mer
+    /// without duplicates (canonical values in canonical mode, like `exclusive`).
+    pub candidates: &'a mut dyn FnMut(u64) -> Result<Vec<(K, u64)>, GramepError>,
+    /// Reading positions (0-based, the order of `samples`) of the stability pool's samples, in
+    /// slot order (`StabilityPool::positions`); at most 128. Empty: no stability masks.
+    pub pool_positions: &'a [u64],
+    /// The pooled samples' k-mers absent from the reference, sorted
+    /// (`StabilityPool::absent_kmers`). Empty: no stability masks.
+    pub pool_kmers: &'a [K],
+}
+
+/// Result of `call_class_rescued`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RescuedCalls<K> {
+    /// The calls, made with the exclusive k-mers plus `rescued`.
+    pub calls: Calls,
+    /// `n_stored()` of the anchor index used for calling.
+    pub n_stored: usize,
+    /// K-mers made exclusive by the callable-sample rule, with their prevalence, sorted.
+    pub rescued: Vec<(K, u64)>,
+    /// Largest number of samples with an ambiguous byte placed in one reference window of
+    /// length `k` (`BlockedIndex::max_window_count`).
+    pub max_ambiguous: u64,
+    /// Stability masks: see `CallableRule::pool_positions`; `(kmer, mask)` sorted, without
+    /// duplicates.
+    pub masks: Vec<(K, u128)>,
+}
+
+/// Result of `rescue_class`: `RescuedCalls` without the calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rescue<K> {
+    /// `n_stored()` of the anchor index used for calling.
+    pub n_stored: usize,
+    /// K-mers made exclusive by the callable-sample rule, with their prevalence, sorted.
+    pub rescued: Vec<(K, u64)>,
+    /// Largest number of samples with an ambiguous byte placed in one reference window of
+    /// length `k` (`BlockedIndex::max_window_count`).
+    pub max_ambiguous: u64,
+    /// Stability masks: see `CallableRule::pool_positions`; `(kmer, mask)` sorted, without
+    /// duplicates.
+    pub masks: Vec<(K, u128)>,
 }
 
 /// Calls a class with `OnDemand` anchors: pass 1 collects the flank span k-mers (`K::pack`
 /// of windows `run.left_flank() - j` and `run.right_flank() + j` for `j in 0..ANCHOR_SPAN`)
-/// of every informative run of every sample; pass 2 adds, for each informative run whose
+/// of every run of every sample; pass 2 recomputes the runs and adds, for each run whose
 /// left (right) flank has no solid anchor (no `ANCHOR_SPAN` collinear anchors) in the first
 /// index, the windows `left_flank - 1 ..= left_flank - (MAX_WALK + ANCHOR_SPAN - 1)`
 /// (`right_flank + 1 ..= right_flank + (MAX_WALK + ANCHOR_SPAN - 1)`) that exist in the
 /// contig; the index is rebuilt with both sets when pass 2 added any. Samples are read
 /// three times, `CALL_CHUNK` at a time, and numbered by name (ties broken by a SHA-256 of
 /// the sequence). Returns the calls and `n_stored()` of the index used.
+/// `call_class_rescued` runs the same passes with the callable-sample rule.
 pub fn call_class_on_demand<K: KmerBits + Send + Sync, S: SampleSource + ?Sized>(
     reference: &Reference,
     refset: &RefSet<K>,
@@ -1401,7 +1792,95 @@ pub fn call_class_on_demand<K: KmerBits + Send + Sync, S: SampleSource + ?Sized>
     if k < 3 || k > K::MAX_K {
         return Err(GramepError::InvalidK { k });
     }
-    on_demand_chunked(reference, refset, exclusive, k, strand, samples, CALL_CHUNK)
+    let res = on_demand_chunked(
+        reference, refset, exclusive, k, strand, samples, None, true, CALL_CHUNK,
+    )?;
+    let calls = res
+        .calls
+        .ok_or_else(|| GramepError::Internal("calls missing".into()))?;
+    Ok((calls, res.rescue.n_stored))
+}
+
+/// Like `call_class_on_demand`, then applies the callable-sample rule: a k-mer `X` absent
+/// from the reference with prevalence `c(X) < T` is rescued when
+/// `c(X) * n >= T * m(X)`, where `T` is `rule.threshold`, `n` is `rule.n_samples`, and
+/// `m(X) = n - count` is the number of samples with no ambiguous byte placed inside the
+/// reference window of `X` (`BlockedIndex::count`). When several occurrences of `X` give
+/// different reference windows, the smallest `m` is used.
+///
+/// Pass 1 also collects `callable::gap_span_kmers` for every contig. Pass 2 also places
+/// each sample's ambiguous gaps with the first `OnDemand` index (`callable::place_gaps`
+/// and `callable::merge_for_windows`) into a `BlockedIndex`. After pass 2 rebuilds the
+/// index, when `n > 0`, `T > 0`, `max_ambiguous > 0`, and
+/// `min_count = max(1, ceil(T * (n - max_ambiguous) / n)) < T`, `rule.candidates` is called
+/// with `min_count`. If it returns candidates, a third pass reads the samples again, maps
+/// candidate windows in each run (`find_runs`) whose left or right flank is placed by
+/// `place_flank` using the rebuilt index, and records the smallest `m` per candidate. A
+/// k-mer is rescued only when at least one of its occurrences lies in a run whose left or
+/// right flank is placed. Calling then uses `exclusive` merged with the rescued k-mers.
+/// When `rule.pool_positions` and `rule.pool_kmers` are not empty and a pooled sample has a
+/// placed ambiguous interval, the third pass also runs and records `masks`.
+pub fn call_class_rescued<K: KmerBits + Send + Sync, S: SampleSource + ?Sized>(
+    reference: &Reference,
+    refset: &RefSet<K>,
+    exclusive: &[K],
+    k: usize,
+    strand: Strand,
+    samples: &S,
+    rule: CallableRule<'_, K>,
+) -> Result<RescuedCalls<K>, GramepError> {
+    if k < 3 || k > K::MAX_K {
+        return Err(GramepError::InvalidK { k });
+    }
+    let res = on_demand_chunked(
+        reference,
+        refset,
+        exclusive,
+        k,
+        strand,
+        samples,
+        Some(rule),
+        true,
+        CALL_CHUNK,
+    )?;
+    let calls = res
+        .calls
+        .ok_or_else(|| GramepError::Internal("calls missing".into()))?;
+    Ok(RescuedCalls {
+        calls,
+        n_stored: res.rescue.n_stored,
+        rescued: res.rescue.rescued,
+        max_ambiguous: res.rescue.max_ambiguous,
+        masks: res.rescue.masks,
+    })
+}
+
+/// Runs the passes of `call_class_rescued` and the callable-sample rule, without the final
+/// calling pass.
+pub fn rescue_class<K: KmerBits + Send + Sync, S: SampleSource + ?Sized>(
+    reference: &Reference,
+    refset: &RefSet<K>,
+    exclusive: &[K],
+    k: usize,
+    strand: Strand,
+    samples: &S,
+    rule: CallableRule<'_, K>,
+) -> Result<Rescue<K>, GramepError> {
+    if k < 3 || k > K::MAX_K {
+        return Err(GramepError::InvalidK { k });
+    }
+    let res = on_demand_chunked(
+        reference,
+        refset,
+        exclusive,
+        k,
+        strand,
+        samples,
+        Some(rule),
+        false,
+        CALL_CHUNK,
+    )?;
+    Ok(res.rescue)
 }
 
 #[cfg(test)]
@@ -2450,6 +2929,7 @@ mod tests {
                 },
                 kind: EventKind::Snp,
                 samples: (0..20).collect(),
+                aligned: Vec::new(),
                 n_kmers: 15,
             }
         );
@@ -2464,6 +2944,7 @@ mod tests {
                 },
                 kind: EventKind::Snp,
                 samples: (0..18).collect(),
+                aligned: Vec::new(),
                 n_kmers: 15,
             }
         );
@@ -2522,6 +3003,7 @@ mod tests {
                 },
                 kind: EventKind::Del,
                 samples: (0..20).collect(),
+                aligned: Vec::new(),
                 n_kmers: 13,
             }
         );
@@ -2536,6 +3018,7 @@ mod tests {
                 },
                 kind: EventKind::Ins,
                 samples: (0..20).collect(),
+                aligned: Vec::new(),
                 n_kmers: 17,
             }
         );
@@ -2596,6 +3079,66 @@ mod tests {
         assert_eq!(calls.events.len(), 1);
         assert_eq!(calls.events[0].samples, vec![0, 1]);
         assert_eq!(calls.events[0].n_kmers, 3);
+    }
+
+    #[test]
+    fn aggregate_support() {
+        let e1 = Event {
+            contig: 0,
+            pos: 10,
+            reference: b"A".to_vec(),
+            alt: b"C".to_vec(),
+        };
+        let e2 = Event {
+            contig: 0,
+            pos: 20,
+            reference: b"A".to_vec(),
+            alt: b"C".to_vec(),
+        };
+        let e3 = Event {
+            contig: 0,
+            pos: 30,
+            reference: b"A".to_vec(),
+            alt: b"C".to_vec(),
+        };
+        let sa = SampleCalls {
+            events: vec![(e1.clone(), vec![1u64]), (e2.clone(), Vec::new())],
+            ..Default::default()
+        };
+        let sb = SampleCalls {
+            events: vec![(e1.clone(), Vec::new()), (e3.clone(), Vec::new())],
+            ..Default::default()
+        };
+        let sc = SampleCalls {
+            events: vec![(e1.clone(), Vec::new()), (e1.clone(), vec![2u64])],
+            ..Default::default()
+        };
+        let calls = aggregate(vec![
+            ("a".to_string(), sa),
+            ("b".to_string(), sb),
+            ("c".to_string(), sc),
+        ]);
+
+        assert_eq!(calls.events.len(), 1);
+        assert_eq!(calls.events[0].event, e1);
+        assert_eq!(calls.events[0].samples, vec![0, 1, 2]);
+        assert_eq!(calls.events[0].aligned, vec![1]);
+        assert_eq!(calls.events[0].n_kmers, 2);
+        assert_eq!(
+            calls.uncovered,
+            vec![
+                UncoveredEvent {
+                    event: e2,
+                    kind: EventKind::Snp,
+                    samples: vec![0],
+                },
+                UncoveredEvent {
+                    event: e3,
+                    kind: EventKind::Snp,
+                    samples: vec![1],
+                },
+            ]
+        );
     }
 
     #[test]
@@ -2836,8 +3379,8 @@ mod tests {
             &samples,
         );
         let (calls, n_stored) = res.unwrap();
-        let info_runs = usize::try_from(calls.stats.informative_runs).unwrap();
-        assert!(n_stored <= 2 * ANCHOR_SPAN * info_runs);
+        let runs = usize::try_from(calls.stats.runs).unwrap();
+        assert!(n_stored <= 2 * ANCHOR_SPAN * runs);
 
         let (reference, refset, positions, exclusive, samples) = walkout_inputs(1480);
         let res = call_class_on_demand(
@@ -3031,7 +3574,7 @@ mod tests {
     }
 
     #[test]
-    fn hitchhiker_not_called() {
+    fn hitchhiker_kept_uncovered() {
         let reference = syn_reference();
         let ref_seq = &reference.contigs()[0].seq;
         let refs = refset(Strand::Stranded);
@@ -3049,15 +3592,81 @@ mod tests {
         };
 
         let hitch_calls = call_sample(&ctx, &[&hitch]);
-        assert_eq!(hitch_calls.events.len(), 1);
+        assert_eq!(hitch_calls.events.len(), 2);
         assert_eq!(hitch_calls.events[0].0.pos, 1499);
         assert_eq!(hitch_calls.events[0].1.len(), 8);
+        assert_eq!(hitch_calls.events[1].0.pos, 1507);
+        assert!(hitch_calls.events[1].1.is_empty());
         assert_eq!(hitch_calls.stats.uncovered_events, 1);
 
         let lineage_calls = call_sample(&ctx, &[&lineage]);
         assert_eq!(lineage_calls.events.len(), 1);
         assert_eq!(lineage_calls.events[0].1.len(), 15);
         assert_eq!(lineage_calls.stats.uncovered_events, 0);
+    }
+
+    #[test]
+    fn passive_run_adds_carrier() {
+        let reference = syn_reference();
+        let ref_seq = &reference.contigs()[0].seq;
+        let refs = refset(Strand::Stranded);
+        let pos = RefPositions::<u64>::build(&reference, 15, Strand::Stranded).unwrap();
+        let a = mutate(ref_seq, &[1500]);
+        let b = mutate(ref_seq, &[1497, 1500, 1503]);
+        let exclusive = exclusive_of_seq(&a, 15, &refs);
+        let ctx = CallContext {
+            reference: &reference,
+            refset: &refs,
+            positions: &pos,
+            exclusive: &exclusive,
+            k: 15,
+            strand: Strand::Stranded,
+        };
+
+        let b_calls = call_sample(&ctx, &[&b]);
+        assert!(b_calls.events.is_empty());
+        let passive_pos: Vec<u32> = b_calls.passive.iter().map(|e| e.pos).collect();
+        assert_eq!(passive_pos, vec![1496, 1499, 1502]);
+
+        let a_calls = call_sample(&ctx, &[&a]);
+        let calls = aggregate(vec![("a".into(), a_calls), ("b".into(), b_calls)]);
+        assert_eq!(calls.events.len(), 1);
+        assert_eq!(calls.events[0].event.pos, 1499);
+        assert_eq!(calls.events[0].samples, vec![0, 1]);
+        assert_eq!(calls.events[0].aligned, vec![1]);
+        assert!(calls.uncovered.is_empty());
+    }
+
+    #[test]
+    fn on_demand_matches_with_passive_runs() {
+        let reference = syn_reference();
+        let ref_seq = &reference.contigs()[0].seq;
+        let refs = refset(Strand::Stranded);
+        let pos = RefPositions::<u64>::build(&reference, 15, Strand::Stranded).unwrap();
+        let a = mutate(ref_seq, &[1500]);
+        let b = mutate(ref_seq, &[1497, 1500, 1503]);
+        let exclusive = exclusive_of_seq(&a, 15, &refs);
+        let ctx = CallContext {
+            reference: &reference,
+            refset: &refs,
+            positions: &pos,
+            exclusive: &exclusive,
+            k: 15,
+            strand: Strand::Stranded,
+        };
+        let samples = vec![("a".to_string(), vec![a]), ("b".to_string(), vec![b])];
+        let full = call_class(&ctx, &samples);
+        let res = call_class_on_demand(
+            &reference,
+            &refs,
+            &exclusive,
+            15,
+            Strand::Stranded,
+            &samples,
+        );
+        let (od, _) = res.unwrap();
+        assert_eq!(od, full);
+        assert_eq!(od.events[0].samples, vec![0, 1]);
     }
 
     #[test]
@@ -3108,9 +3717,11 @@ mod tests {
             let res = call_class_on_demand(&reference, &refset, &exclusive, 15, strand, &samples);
             let expected = res.unwrap();
             for c in [1, 2, 3] {
-                let res =
-                    on_demand_chunked(&reference, &refset, &exclusive, 15, strand, &samples, c);
-                assert_eq!(res.unwrap(), expected);
+                let res = on_demand_chunked(
+                    &reference, &refset, &exclusive, 15, strand, &samples, None, true, c,
+                );
+                let res = res.unwrap();
+                assert_eq!((res.calls.unwrap(), res.rescue.n_stored), expected);
             }
         }
     }
@@ -3212,5 +3823,312 @@ mod tests {
             &source,
         );
         assert!(matches!(res, Err(GramepError::Internal(_))));
+    }
+
+    fn callable_samples(
+        n_masked: usize,
+        n_clean_carriers: usize,
+        n_clean_ref: usize,
+    ) -> Vec<(String, Vec<Vec<u8>>)> {
+        let reference = syn_reference();
+        let ref_seq = &reference.contigs()[0].seq;
+        let carrier = mutate(ref_seq, &[1500]);
+        let mut masked = carrier.clone();
+        masked[1492] = b'N';
+        masked[1506] = b'N';
+        let mut out = Vec::new();
+        let mut idx = 0usize;
+        for _ in 0..n_masked {
+            out.push((format!("s{idx:02}"), vec![masked.clone()]));
+            idx += 1;
+        }
+        for _ in 0..n_clean_carriers {
+            out.push((format!("s{idx:02}"), vec![carrier.clone()]));
+            idx += 1;
+        }
+        for _ in 0..n_clean_ref {
+            out.push((format!("s{idx:02}"), vec![ref_seq.clone()]));
+            idx += 1;
+        }
+        out
+    }
+
+    fn candidates_of<'a>(
+        samples: &'a [(String, Vec<Vec<u8>>)],
+        refs: &'a RefSet<u64>,
+        t: u64,
+    ) -> impl FnMut(u64) -> Result<Vec<(u64, u64)>, GramepError> + 'a {
+        move |min_count| {
+            let mut acc = Accumulator::new();
+            for (_, contigs) in samples {
+                let slices: Vec<&[u8]> = contigs.iter().map(Vec::as_slice).collect();
+                let sk = sample_kmers::<u64>(&slices, 15, Strand::Stranded, Ambiguous::SkipKmer);
+                acc.add_sample(&sk);
+            }
+            let out: Vec<(u64, u64)> = acc
+                .entries()
+                .iter()
+                .copied()
+                .filter(|&(kmer, prev, _)| {
+                    let prev_u64 = u64::from(prev);
+                    !refs.contains(kmer) && prev_u64 >= min_count && prev_u64 < t
+                })
+                .map(|(kmer, prev, _)| (kmer, u64::from(prev)))
+                .collect();
+            Ok(out)
+        }
+    }
+
+    #[test]
+    fn callable_rule_rescues_masked_locus() {
+        let samples = callable_samples(7, 3, 0);
+        let reference = syn_reference();
+        let refs = refset(Strand::Stranded);
+        let mut candidates = candidates_of(&samples, &refs, 10);
+        let rule = CallableRule {
+            threshold: 10,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[],
+            pool_kmers: &[],
+        };
+        let res = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let res = res.unwrap();
+        assert_eq!(res.max_ambiguous, 7);
+        assert_eq!(res.rescued.len(), 15);
+        assert!(res.rescued.iter().all(|&(_, prev)| prev == 3));
+        assert_eq!(res.calls.events.len(), 1);
+        assert_eq!(res.calls.events[0].event.pos, 1499);
+        assert_eq!(res.calls.events[0].samples, vec![7, 8, 9]);
+
+        let pos = RefPositions::<u64>::build(&reference, 15, Strand::Stranded).unwrap();
+        let rescued_keys: Vec<u64> = res.rescued.iter().map(|&(kmer, _)| kmer).collect();
+        let ctx = CallContext {
+            reference: &reference,
+            refset: &refs,
+            positions: &pos,
+            exclusive: &rescued_keys,
+            k: 15,
+            strand: Strand::Stranded,
+        };
+        assert_eq!(res.calls, call_class(&ctx, &samples));
+    }
+
+    #[test]
+    fn callable_rule_needs_enough_carriers() {
+        let samples = callable_samples(7, 2, 1);
+        let reference = syn_reference();
+        let refs = refset(Strand::Stranded);
+        let mut candidates = candidates_of(&samples, &refs, 10);
+        let rule = CallableRule {
+            threshold: 10,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[],
+            pool_kmers: &[],
+        };
+        let res = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let res = res.unwrap();
+        assert_eq!(res.max_ambiguous, 7);
+        assert!(res.rescued.is_empty());
+        assert!(res.calls.events.is_empty());
+    }
+
+    #[test]
+    fn callable_rule_skips_without_ambiguity() {
+        let samples = callable_samples(0, 10, 0);
+        let reference = syn_reference();
+        let refs = refset(Strand::Stranded);
+        let called = std::cell::Cell::new(0usize);
+        let mut candidates = |_: u64| {
+            called.set(called.get() + 1);
+            Ok(Vec::new())
+        };
+        let rule = CallableRule {
+            threshold: 11,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[],
+            pool_kmers: &[],
+        };
+        let res = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let res = res.unwrap();
+        assert_eq!(called.get(), 0);
+        assert_eq!(res.max_ambiguous, 0);
+        assert!(res.rescued.is_empty());
+    }
+
+    #[test]
+    fn rescued_without_rule_equals_on_demand() {
+        let samples = record_samples("syn_snp/variant.fasta");
+        let ref_path = data("syn_snp/reference.fasta");
+        let (reference, refset, positions, exclusive) =
+            syn_exclusive(&ref_path, Strand::Stranded, &samples);
+        let ctx = CallContext {
+            reference: &reference,
+            refset: &refset,
+            positions: &positions,
+            exclusive: &exclusive,
+            k: 15,
+            strand: Strand::Stranded,
+        };
+        let full = call_class(&ctx, &samples);
+        let on_demand = call_class_on_demand(
+            &reference,
+            &refset,
+            &exclusive,
+            15,
+            Strand::Stranded,
+            &samples,
+        );
+        let on_demand = on_demand.unwrap();
+        let no_rule = on_demand_chunked(
+            &reference,
+            &refset,
+            &exclusive,
+            15,
+            Strand::Stranded,
+            &samples,
+            None,
+            true,
+            CALL_CHUNK,
+        );
+        let no_rule = no_rule.unwrap();
+        assert_eq!((no_rule.calls.unwrap(), no_rule.rescue.n_stored), on_demand);
+        assert_eq!(on_demand.0, full);
+        assert!(no_rule.rescue.rescued.is_empty());
+        assert_eq!(no_rule.rescue.max_ambiguous, 0);
+        assert!(no_rule.rescue.masks.is_empty());
+    }
+
+    #[test]
+    fn rescue_masks_mark_pooled_blockers() {
+        let samples = callable_samples(7, 3, 0);
+        let reference = syn_reference();
+        let refs = refset(Strand::Stranded);
+        let mut candidates = candidates_of(&samples, &refs, 10);
+        let rule = CallableRule {
+            threshold: 10,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[],
+            pool_kmers: &[],
+        };
+        let res0 = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let res0 = res0.unwrap();
+        assert!(res0.masks.is_empty());
+        let pool_kmers: Vec<u64> = res0.rescued.iter().map(|&(kmer, _)| kmer).collect();
+        assert_eq!(pool_kmers.len(), 15);
+
+        let mut candidates = candidates_of(&samples, &refs, 10);
+        let rule = CallableRule {
+            threshold: 10,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[0, 7, 1],
+            pool_kmers: &pool_kmers,
+        };
+        let res = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let res = res.unwrap();
+        assert_eq!(res.calls, res0.calls);
+        assert_eq!(res.rescued, res0.rescued);
+        let expected_masks: Vec<(u64, u128)> = pool_kmers.iter().map(|&k| (k, 0b101)).collect();
+        assert_eq!(res.masks, expected_masks);
+    }
+
+    #[test]
+    fn rescue_class_matches_call_class_rescued() {
+        let samples = callable_samples(7, 3, 0);
+        let reference = syn_reference();
+        let refs = refset(Strand::Stranded);
+        let mut candidates = candidates_of(&samples, &refs, 10);
+        let rule = CallableRule {
+            threshold: 10,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[],
+            pool_kmers: &[],
+        };
+        let res0 = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let res0 = res0.unwrap();
+        let pool_kmers: Vec<u64> = res0.rescued.iter().map(|&(kmer, _)| kmer).collect();
+
+        let mut candidates = candidates_of(&samples, &refs, 10);
+        let rule = CallableRule {
+            threshold: 10,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[0, 7, 1],
+            pool_kmers: &pool_kmers,
+        };
+        let full = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let full = full.unwrap();
+
+        let mut candidates = candidates_of(&samples, &refs, 10);
+        let rule = CallableRule {
+            threshold: 10,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[0, 7, 1],
+            pool_kmers: &pool_kmers,
+        };
+        let only = rescue_class(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let only = only.unwrap();
+
+        assert_eq!(only.n_stored, full.n_stored);
+        assert_eq!(only.rescued, full.rescued);
+        assert_eq!(only.max_ambiguous, full.max_ambiguous);
+        assert_eq!(only.masks, full.masks);
+    }
+
+    #[test]
+    fn rule_rejects_more_than_128_pool_positions() {
+        let samples = callable_samples(0, 1, 0);
+        let reference = syn_reference();
+        let refs = refset(Strand::Stranded);
+        let pool_positions: Vec<u64> = (0..129).collect();
+        let mut candidates = |_: u64| Ok(Vec::new());
+        let rule = CallableRule {
+            threshold: 1,
+            n_samples: 1,
+            candidates: &mut candidates,
+            pool_positions: &pool_positions,
+            pool_kmers: &[],
+        };
+        let res = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        assert!(matches!(res, Err(GramepError::Internal(_))));
+    }
+
+    #[test]
+    fn masks_need_ambiguous_bases() {
+        let samples = callable_samples(0, 10, 0);
+        let reference = syn_reference();
+        let refs = refset(Strand::Stranded);
+        let mut snp_candidates = candidates_of(&samples, &refs, 11);
+        let pool_kmers: Vec<u64> = snp_candidates(10)
+            .unwrap()
+            .into_iter()
+            .map(|(kmer, _)| kmer)
+            .collect();
+        assert!(!pool_kmers.is_empty());
+
+        let called = std::cell::Cell::new(0usize);
+        let mut candidates = |_: u64| {
+            called.set(called.get() + 1);
+            Ok(Vec::new())
+        };
+        let rule = CallableRule {
+            threshold: 10,
+            n_samples: 10,
+            candidates: &mut candidates,
+            pool_positions: &[0, 1],
+            pool_kmers: &pool_kmers,
+        };
+        let res = call_class_rescued(&reference, &refs, &[], 15, Strand::Stranded, &samples, rule);
+        let res = res.unwrap();
+        assert_eq!(called.get(), 0);
+        assert_eq!(res.max_ambiguous, 0);
+        assert!(res.masks.is_empty());
+        assert!(res.rescued.is_empty());
     }
 }

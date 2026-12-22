@@ -2,6 +2,8 @@
 
 `get-only-kmers` and `get-mutations` write `stability.tsv` under `<save-path>/<class>/` with subsampling stability replicates. When the mean `jaccard_to_full` at the largest subsample size of at most half the class is below 0.9, or when there are too few samples to subsample, a `low confidence: ...` warning is added to `run.json` and `report.html`.
 
+With `--frequency prevalence` and `--ambiguous skip-kmer`, each replicate also applies the callable-sample rule of [kmers.tsv](kmers-tsv.md) (`exclusive_callable`) with the ambiguous bases of its own genomes, and the full run's exclusive k-mers include the rescued ones.
+
 | Column | Meaning |
 |---|---|
 | `n_samples` | Subsample size |

@@ -139,7 +139,7 @@ impl Config {
             step: 1,
             strand,
             frequency: Frequency::Prevalence,
-            cut: Cut::Multilevel,
+            cut: Cut::Classical,
             ambiguous: Ambiguous::SkipKmer,
             layout,
             threads: None,
@@ -176,7 +176,7 @@ mod tests {
         for preset in [Preset::Virus, Preset::Assembly] {
             let cfg = Config::for_preset(preset);
             assert_eq!(cfg.frequency, Frequency::Prevalence);
-            assert_eq!(cfg.cut, Cut::Multilevel);
+            assert_eq!(cfg.cut, Cut::Classical);
             assert_eq!(cfg.ambiguous, Ambiguous::SkipKmer);
             assert_eq!(cfg.step, 1);
         }
@@ -218,7 +218,7 @@ mod tests {
             "step": 1,
             "strand": "stranded",
             "frequency": "prevalence",
-            "cut": "multilevel",
+            "cut": "classical",
             "ambiguous": "skip-kmer",
             "layout": "records-are-samples",
             "threads": null,

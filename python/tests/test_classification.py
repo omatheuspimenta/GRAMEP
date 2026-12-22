@@ -10,7 +10,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import FunctionTransformer
 
 from gramep.classification import (
-    UNASSIGNED,
+    _top_class,
     discover_classes,
     predict,
     prediction_warnings,
@@ -150,12 +150,13 @@ def test_evaluate_none_removes_stale_table(tmp_path):
 def test_round_trip_predicts_training_classes(trained, tmp_path):
     res_x = predict(str(trained.model_dir), X, str(tmp_path / 'x'))
     lines = res_x.output.read_text(encoding='utf-8').splitlines()
-    assert lines[0] == 'sample\tpredicted_class\tprobability'
+    assert lines[0] == 'sample\tpredicted_class\tprobability\tconfidence'
     assert len(lines) == 21
     for line in lines[1:]:
-        _, pred_cls, prob = line.split('\t')
+        _, pred_cls, prob, conf = line.split('\t')
         assert pred_cls == 'X'
         assert re.fullmatch(r'\d+\.\d{6}', prob)
+        assert re.fullmatch(r'\d+\.\d{6}', conf)
     assert res_x.n_seen_in_training == 20
     warnings = prediction_warnings(res_x)
     assert len(warnings) == 1
@@ -177,7 +178,9 @@ def test_unseen_sample_no_warning(trained, tmp_path):
     assert prediction_warnings(res) == []
 
 
-def test_low_probability_is_unassigned(trained, tmp_path, monkeypatch):
+def test_most_probable_class_is_always_reported(
+    trained, tmp_path, monkeypatch
+):
     monkeypatch.setattr(
         RandomForestClassifier,
         'predict_proba',
@@ -188,16 +191,51 @@ def test_low_probability_is_unassigned(trained, tmp_path, monkeypatch):
     assert all(
         p.probability == pytest.approx(0.51) for p in res_high.predictions
     )
+    assert all(
+        p.confidence == pytest.approx(0.02) for p in res_high.predictions
+    )
     rows = res_high.output.read_text(encoding='utf-8').splitlines()[1:]
-    assert all(row.endswith('\t0.510000') for row in rows)
+    assert all(row.endswith('\tY\t0.510000\t0.020000') for row in rows)
 
     monkeypatch.setattr(
         RandomForestClassifier,
         'predict_proba',
-        lambda _self, x: np.tile([0.45, 0.45], (x.shape[0], 1)),
+        lambda _self, x: np.tile([0.45, 0.40], (x.shape[0], 1)),
     )
     res_low = predict(str(trained.model_dir), X, str(tmp_path / 'low'))
-    assert all(p.predicted_class == UNASSIGNED for p in res_low.predictions)
+    assert all(p.predicted_class == 'X' for p in res_low.predictions)
+    assert all(
+        p.probability == pytest.approx(0.45) for p in res_low.predictions
+    )
+    assert all(
+        p.confidence == pytest.approx(0.05) for p in res_low.predictions
+    )
+
+    monkeypatch.setattr(
+        RandomForestClassifier,
+        'predict_proba',
+        lambda _self, x: np.tile([0.5, 0.5], (x.shape[0], 1)),
+    )
+    res_tie = predict(str(trained.model_dir), X, str(tmp_path / 'tie'))
+    assert all(p.predicted_class == 'X' for p in res_tie.predictions)
+    assert all(p.confidence == 0.0 for p in res_tie.predictions)
+
+
+@pytest.mark.parametrize(
+    ('row', 'expected'),
+    [
+        ([0.2, 0.5, 0.3], (1, 0.5, 0.2)),
+        ([0.4, 0.2, 0.4], (0, 0.4, 0.0)),
+        ([1.0, 0.0], (0, 1.0, 1.0)),
+        ([1.0], (0, 1.0, 1.0)),
+    ],
+)
+def test_top_class(row, expected):
+    index, probability, margin = _top_class(np.array(row))
+    exp_index, exp_probability, exp_margin = expected
+    assert index == exp_index
+    assert probability == pytest.approx(exp_probability)
+    assert margin == pytest.approx(exp_margin)
 
 
 def test_inconsistent_k_is_error(trained, tmp_path):

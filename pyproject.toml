@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "gramep"
-version = "1.3.0"
+version = "2.0.0"
 requires-python = ">=3.14"
 description = "GRAMEP - Genome vaRiation Analysis from the Maximum Entropy Principle"
 authors = [
@@ -36,7 +36,7 @@ dependencies = [
     "scipy >=1.18",
     "matplotlib >=3.11.2",
     "upsetplot >=0.9.0",
-    "scikit-learn >=1.9.1",
+    "scikit-learn >=1.10.0",
     "skops >=0.16",
     "jinja2 >=3.1.6",
 ]

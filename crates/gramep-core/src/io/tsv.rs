@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::annotate::Feature;
-use crate::call::{Calls, SignalStatus};
+use crate::call::{Calls, Event, EventKind, SignalStatus};
 use crate::refindex::Reference;
 
 use super::{contig_name, event_type, sample_name, signal_type};
@@ -38,29 +38,36 @@ pub fn mutations(reference: &Reference, calls: &Calls, hits: &[Option<&Feature>]
     out
 }
 
-/// Renders `calls` against `reference` as `per_sample.tsv`.
+/// Renders `calls` against `reference` as `per_sample.tsv`, including the `support` column.
 pub fn per_sample(reference: &Reference, calls: &Calls) -> String {
-    let mut out = String::from("sample\tcontig\tpos\tref\talt\ttype\n");
-    let mut pairs: Vec<(u32, usize)> = Vec::new();
-    for (event_idx, called) in calls.events.iter().enumerate() {
+    let mut out = String::from("sample\tcontig\tpos\tref\talt\ttype\tsupport\n");
+    let mut rows: Vec<(u32, &Event, EventKind, &str)> = Vec::new();
+    for called in &calls.events {
         for &sample_idx in &called.samples {
-            pairs.push((sample_idx, event_idx));
+            let support = if called.aligned.binary_search(&sample_idx).is_ok() {
+                "alignment"
+            } else {
+                "kmer"
+            };
+            rows.push((sample_idx, &called.event, called.kind, support));
         }
     }
-    pairs.sort_unstable();
-    for (sample_idx, event_idx) in pairs {
-        let Some(called) = calls.events.get(event_idx) else {
-            continue;
-        };
+    for uncov in &calls.uncovered {
+        for &sample_idx in &uncov.samples {
+            rows.push((sample_idx, &uncov.event, uncov.kind, "none"));
+        }
+    }
+    rows.sort_unstable_by_key(|&(sample_idx, event, _, _)| (sample_idx, event));
+    for (sample_idx, event, kind, support) in rows {
         let sample = sample_name(calls, sample_idx);
-        let contig = contig_name(reference, called.event.contig);
-        let pos = u64::from(called.event.pos) + 1;
-        let ref_bases = String::from_utf8_lossy(&called.event.reference);
-        let alt_bases = String::from_utf8_lossy(&called.event.alt);
-        let kind = event_type(called.kind);
+        let contig = contig_name(reference, event.contig);
+        let pos = u64::from(event.pos) + 1;
+        let ref_bases = String::from_utf8_lossy(&event.reference);
+        let alt_bases = String::from_utf8_lossy(&event.alt);
+        let kind = event_type(kind);
         let _ = writeln!(
             out,
-            "{sample}\t{contig}\t{pos}\t{ref_bases}\t{alt_bases}\t{kind}"
+            "{sample}\t{contig}\t{pos}\t{ref_bases}\t{alt_bases}\t{kind}\t{support}"
         );
     }
     out
@@ -96,7 +103,7 @@ pub fn signals(reference: &Reference, calls: &Calls) -> String {
 mod tests {
     use super::*;
     use crate::annotate::{annotate, Annotation};
-    use crate::call::{CallStats, CalledEvent, Event, EventKind, SampleSignal, Signal, SignalKind};
+    use crate::call::{CallStats, CalledEvent, SampleSignal, Signal, SignalKind, UncoveredEvent};
     use crate::testutil::{data, fixture_calls};
 
     fn body_lines(table: &str) -> Vec<&str> {
@@ -122,6 +129,7 @@ mod tests {
                     },
                     kind: EventKind::Snp,
                     samples: vec![0, 1],
+                    aligned: vec![1],
                     n_kmers: 4,
                 },
                 CalledEvent {
@@ -133,9 +141,20 @@ mod tests {
                     },
                     kind: EventKind::Del,
                     samples: vec![1],
+                    aligned: Vec::new(),
                     n_kmers: 2,
                 },
             ],
+            uncovered: vec![UncoveredEvent {
+                event: Event {
+                    contig: 0,
+                    pos: 5,
+                    reference: b"C".to_vec(),
+                    alt: b"A".to_vec(),
+                },
+                kind: EventKind::Snp,
+                samples: vec![0],
+            }],
             signals: vec![
                 SampleSignal {
                     sample: 0,
@@ -182,10 +201,11 @@ chr2\t1\tGG\tG\tDEL\t1\t2\t0.500000\t2\t\t\t
     fn per_sample_tsv_format() {
         let got = per_sample(&sample_reference(), &sample_calls());
         let expected = "\
-sample\tcontig\tpos\tref\talt\ttype
-a\tchr1\t3\tG\tT\tSNP
-b\tchr1\t3\tG\tT\tSNP
-b\tchr2\t1\tGG\tG\tDEL
+sample\tcontig\tpos\tref\talt\ttype\tsupport
+a\tchr1\t3\tG\tT\tSNP\tkmer
+a\tchr1\t6\tC\tA\tSNP\tnone
+b\tchr1\t3\tG\tT\tSNP\talignment
+b\tchr2\t1\tGG\tG\tDEL\tkmer
 ";
         assert_eq!(got, expected);
     }
@@ -206,6 +226,7 @@ b\t.\t.\t.\t.\t.\t.\tunplaced
         let reference = Reference::from_records(Vec::new());
         let calls = Calls {
             events: Vec::new(),
+            uncovered: Vec::new(),
             signals: Vec::new(),
             sample_names: Vec::new(),
             n_samples: 0,
@@ -217,7 +238,7 @@ b\t.\t.\t.\t.\t.\t.\tunplaced
         );
         assert_eq!(
             per_sample(&reference, &calls),
-            "sample\tcontig\tpos\tref\talt\ttype\n"
+            "sample\tcontig\tpos\tref\talt\ttype\tsupport\n"
         );
         assert_eq!(
             signals(&reference, &calls),
@@ -238,7 +259,7 @@ b\t.\t.\t.\t.\t.\t.\tunplaced
         let per = per_sample(&reference, &calls);
         let per_body = body_lines(&per);
         assert_eq!(per_body.len(), 38);
-        assert_eq!(per_body[0], "s01\tsyn_ref\t3050\tA\tC\tSNP");
+        assert_eq!(per_body[0], "s01\tsyn_ref\t3050\tA\tC\tSNP\tkmer");
         assert!(body_lines(&signals(&reference, &calls)).is_empty());
     }
 

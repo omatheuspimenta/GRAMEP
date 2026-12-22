@@ -44,7 +44,7 @@ cat results/intersections.tsv
 ## What to look at
 
 - **Summary table:** Printed at the end of each `get-mutations` run. For Alpha, it reports 51 samples, an entropy threshold of 51, 380 exclusive k-mers, 25 SNPs, and 4 deletions.
-- **`mutations.tsv` columns:** Contains `contig`, `pos`, `ref`, `alt`, `type`, `n_samples`, `n_total`, `fraction`, `n_kmers`, `gene`, `feature_type`, and `product`. Because `--apath` was provided, `gene`, `feature_type`, and `product` are filled (for example `ORF1ab`).
+- **`mutations.tsv` columns:** Contains `contig`, `pos`, `ref`, `alt`, `type`, `n_samples`, `n_total`, `fraction`, `n_kmers`, `gene`, `feature_type`, `product`, and `aa_change`. Because `--apath` was provided, `gene`, `feature_type`, `product` and `aa_change` are filled (for example `ORF1ab`, `CDS`, `ORF1ab polyprotein`, `ORF1ab:T1001I`).
 - **`report.html`:** Self-contained HTML reports are written to `results/Alpha/report.html` and `results/Delta/report.html` with summary tables and figures.
 - **Shared mutations:** `results/intersections.tsv` has columns `classes`, `n`, and `mutations`, alongside `results/intersections.png`. The `Alpha-Delta` row lists 3 shared mutations, including `NC_045512.2:23403A>G` (the spike D614G change).
 
